@@ -1,5 +1,37 @@
 """Simulation clock, event queue, and deterministic scheduler."""
 
+from urbansim.simulation.proposals import (
+    EntityReference,
+    EffectProposal,
+    HandlerOutcome,
+    ProposalValidationError,
+)
+from urbansim.simulation.coordination import (
+    CoordinationResult,
+    EffectCoordinator,
+    ProposalDecision,
+    ProposalStatus,
+    ProposalValidator,
+    ValidationResult,
+)
+from urbansim.simulation.state_effects import (
+    StateEffectError,
+    StateEffectService,
+    StateOperation,
+    StateOperationApplicator,
+    StateOperationValidator,
+    ValidatedStateEffect,
+)
+from urbansim.simulation.event_transaction import (
+    EconomicEventError,
+    EconomicEventOutcome,
+    EconomicEventStatus,
+    EconomicEventTransaction,
+    PreparedEconomicEvent,
+    StateCell,
+    prepare_economic_event,
+)
+
 from urbansim.simulation.scheduler import (
     MONTHLY_PIPELINE,
     EventQueue,
@@ -22,6 +54,29 @@ from urbansim.simulation.scheduler import (
 
 __all__ = [
     "MONTHLY_PIPELINE",
+    "EffectProposal",
+    "EntityReference",
+    "HandlerOutcome",
+    "ProposalValidationError",
+    "CoordinationResult",
+    "EffectCoordinator",
+    "ProposalDecision",
+    "ProposalStatus",
+    "ProposalValidator",
+    "ValidationResult",
+    "StateEffectError",
+    "StateEffectService",
+    "StateOperation",
+    "StateOperationApplicator",
+    "StateOperationValidator",
+    "ValidatedStateEffect",
+    "EconomicEventError",
+    "EconomicEventOutcome",
+    "EconomicEventStatus",
+    "EconomicEventTransaction",
+    "PreparedEconomicEvent",
+    "StateCell",
+    "prepare_economic_event",
     "EventQueue",
     "EventStatus",
     "FreezeAdapterRegistry",

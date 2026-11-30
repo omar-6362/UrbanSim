@@ -186,3 +186,48 @@ ML influence must remain indirect and parameter-only:
 UrbanSim is an adaptive geospatial agent-based economic simulation and intelligence platform.
 
 The initial implementation should prioritise a correct, deterministic economic simulation core. Do not prematurely introduce complex infrastructure, machine learning systems, or large-scale geospatial processing before the underlying model is validated.
+
+## Autonomous Engineering and Decision-Making
+
+Codex is authorised to independently handle routine engineering decisions and minor implementation details.
+
+### Proceed autonomously
+- Fix minor bugs and test failures.
+- Improve test coverage and test quality.
+- Refactor small sections without changing behaviour.
+- Clean up imports, naming, formatting, and duplication.
+- Add validation and error handling consistent with existing contracts.
+- Resolve straightforward implementation ambiguities using existing project conventions.
+
+### Pause for approval
+- Changes to M1 specifications or economic assumptions.
+- Changes to global invariants or domain boundaries.
+- Changes to financial accounting, transaction atomicity, or ledger semantics.
+- Architectural decisions with significant downstream consequences.
+- Changes that weaken determinism, reproducibility, auditability, or data integrity.
+
+### Implementation discipline
+- Prefer completing a coherent increment over stopping for every minor issue.
+- Run relevant tests after changes and the full suite before reporting completion.
+- Distinguish confirmed defects from potential risks.
+- Report assumptions and unresolved limitations.
+- Never claim validation without actually running tests.
+- Do not commit unless explicitly authorised.
+
+When a minor issue is discovered during a larger task, fix it if it is within scope rather than asking for permission.
+
+## Implementation, Review, and Correction Protocol
+
+For each implementation task:
+
+1. Implement the requested behavior with the smallest reasonable solution, reusing existing project infrastructure.
+2. Review the complete diff before declaring the task complete. Check for unnecessary abstractions or indirection, speculative future-proofing, duplicated functionality, M1/invariant violations, missing tests, and relevant edge cases.
+3. Simplify the implementation where this preserves correctness. Fix ordinary defects autonomously and repeat the review.
+4. Run focused tests, then the full suite when appropriate. Never claim tests passed unless they were run.
+5. Report unresolved issues and consequential decisions explicitly.
+
+UrbanSim is a CS mini-project, not a production simulation framework. Prioritise a small, reliable, demonstrable urban economy, the twelve-month run, straightforward configurable domain rules, existing infrastructure, and minimal dependencies. Avoid speculative infrastructure, unnecessary patterns, premature optimisation, and scope beyond the documented requirements. Preserve double-entry accounting, atomic monetary events, deterministic scheduling, agent autonomy, and reproducibility.
+
+Resolve ordinary implementation details autonomously. Request clarification before consequential changes to economic assumptions, accounting semantics, core invariants, transaction guarantees, scheduler lifecycle semantics, or significant architecture. Do not invent milestones or change the documented roadmap.
+
+At completion, report what was implemented; tests and results; review findings and corrections; complexity removed; remaining limitations or decisions needing approval; and Git status. Do not commit or push without explicit authorization.

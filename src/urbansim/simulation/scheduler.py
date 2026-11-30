@@ -338,9 +338,18 @@ class StateSnapshot(Generic[State]):
 class ReproducibilityMetadata:
     seed: int
     rng_states: Mapping[str, object]
+    configuration_version: str | None = None
+    configuration_fingerprint: str | None = None
+    software_version: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rng_states", MappingProxyType(deepcopy(dict(self.rng_states))))
+        if self.configuration_version is not None and not self.configuration_version.strip():
+            raise ValueError("configuration_version cannot be empty")
+        if self.configuration_fingerprint is not None and not self.configuration_fingerprint.strip():
+            raise ValueError("configuration_fingerprint cannot be empty")
+        if self.software_version is not None and not self.software_version.strip():
+            raise ValueError("software_version cannot be empty")
 
 
 @dataclass(frozen=True, slots=True)
