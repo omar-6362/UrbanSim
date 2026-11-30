@@ -183,6 +183,60 @@ Potential capabilities include:
 - Risk estimation
 - Pattern discovery
 
+
+### ML-Driven Anomaly Detection and Adaptive Intervention
+
+The ML intelligence layer has global access to the
+simulated economy's information.
+
+Its primary purpose is to identify, analyse and
+contextualise anomalous economic behaviour and patterns,
+which may be positive, negative, neutral or uncertain.
+
+An anomaly is a behaviour, event, or pattern that is inconsistent with the expected range of outcomes under the simulation's economic rules and stochastic variation, after accounting for relevant contextual factors.
+
+ML is not intended to optimise every individual agent
+or enforce behavioural uniformity.
+
+Its responsibilities include:
+
+- Detecting unusual agent-level and aggregate behaviour.
+- Identifying emerging economic patterns and disruptions.
+- Distinguishing potentially beneficial developments
+  from potentially harmful deviations.
+- Evaluating relationships between agents and
+  broader economic conditions.
+- Applying bounded, agent-specific parameter adjustments
+  where justified by the model's adaptation rules.
+
+Observe globally
+Access agent histories, transactions, markets, institutional activity and geographical conditions.
+
+
+
+Establish expected behaviour
+Estimate plausible outcomes using economic rules, contextual variables and stochastic distributions.
+
+Evaluate the discrepancy
+Determine whether the observed behaviour falls outside what the model can reasonably explain.
+
+Contextual judgement
+Assess whether the discrepancy is harmful, beneficial, neutral, or unexplained.
+
+Selective response
+Investigate, leave alone, or apply a bounded intervention according to the anomaly's classification and the model's rules.
+
+The system must preserve beneficial heterogeneity,
+innovation and decentralised decision-making.
+
+Anomaly detection must not automatically trigger
+intervention. Statistical deviation alone is insufficient
+to establish that behaviour should be corrected.
+
+The ML layer does not directly dictate agent decisions,
+allocate resources or centrally optimise the economy.
+
+
 ### Adaptive Parameter Mechanism
 
 ML models will directly influence selected behavioural

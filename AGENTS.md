@@ -136,3 +136,53 @@ Treat the developer as a student and engineering collaborator.
 The goal is not merely to produce working software.
 The goal is to help the developer become capable of
 understanding, maintaining and independently reproducing it.
+
+## M1 Specification Authority
+
+Before implementing, modifying, or extending any part of UrbanSim, read `docs/M1_SPECIFICATION.md` in full.
+
+Treat that document as the authoritative source for the model's architecture, economic rules, mathematical contracts, agent behaviour, simulation dynamics, and implementation constraints.
+
+If an implementation request conflicts with the specification:
+- Do not silently choose one interpretation.
+- Identify the conflict and explain its implications.
+- Ask for clarification before changing the model's established rules.
+
+## Core Invariants
+
+- All posted financial transactions must use immutable, balanced double-entry journal entries.
+- Posted transactions must be atomic. Never allow partially posted transactions.
+- Account balances must be derived from journal entries.
+- Internal monetary accounting uses integer paise. Do not store fractional paise in posted entries.
+- Preserve explicit ownership, liabilities, household contributions, and shared-expense arrangements. Household membership does not imply pooled ownership or income.
+- Individuals remain autonomous decision-makers. Households are associated entities, not automatic decision-making substitutes.
+- The scheduler determines when agents act, not what they decide.
+- Simulation execution must be deterministic when given identical initial conditions, parameters, and random seeds.
+- Preserve consistent event ordering and accounting snapshots.
+
+## Machine Learning Governance
+
+Machine learning may analyse governed information and recommend or apply bounded changes to explicitly authorised model parameters.
+
+ML influence must remain indirect and parameter-only:
+- ML may influence subsequent agent behaviour through authorised parameters.
+- ML must not directly select agent actions or override agent decisions.
+- ML must not directly allocate resources, execute transactions, or modify financial ledgers.
+- ML must not bypass physical constraints, contracts, accounting rules, or historical records.
+- All parameter changes must respect defined bounds and be traceable.
+
+## Implementation Discipline
+
+- Implement incrementally according to the M2 implementation plan in the M1 specification.
+- Prefer clear, modular Python implementations over premature optimisation.
+- Write tests for mathematical rules, accounting invariants, and state transitions.
+- Run relevant tests after each meaningful change.
+- Do not silently change established model assumptions to make tests pass.
+- Document new assumptions and unresolved decisions.
+- Do not mark a stage complete until its acceptance criteria are satisfied.
+
+## Project Scope
+
+UrbanSim is an adaptive geospatial agent-based economic simulation and intelligence platform.
+
+The initial implementation should prioritise a correct, deterministic economic simulation core. Do not prematurely introduce complex infrastructure, machine learning systems, or large-scale geospatial processing before the underlying model is validated.
