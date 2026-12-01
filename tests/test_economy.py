@@ -13,7 +13,7 @@ from urbansim.economy import (
 )
 from urbansim.economy.labour import match_applications, submit_applications
 from urbansim.economy.market import proportional_allocation
-from urbansim.economy.model import CONFIG_VERSION
+from urbansim.economy.model import CONFIG_VERSION, DynamicPriceConfig, GovernmentConfig, PriceObservation
 from urbansim.economy.model import ExpenseSharingArrangement, MemberExpenseShare
 from urbansim.economy.production import output_units
 from urbansim.simulation.event_transaction import EconomicEventStatus
@@ -195,6 +195,62 @@ def test_demand_is_bounded_by_cash_and_completed_sales_reconcile_inventory():
         assert simulation.ledger.balance_paise(person.cash_account_id) >= 0
     assert all(item.inventory_reconciled for item in simulation.metrics)
     assert all(item.ledger_reconciled for item in simulation.metrics)
+
+
+def test_dynamic_prices_use_prior_month_observations_and_report_real_price():
+    config = replace(small_config(), months=2, preference_units_min=5, preference_units_max=5,
+                     dynamic_price_config=DynamicPriceConfig(1_000, 1, 1_000, 50_000, START))
+    first = MinimalEconomySimulation(config)
+    second = MinimalEconomySimulation(config)
+    run_a, run_b = first.run(), second.run()
+    first_observation = run_a.final_state.price_history[START][next(iter(run_a.final_state.products))]
+    next_month = (START.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1)
+    second_observation = run_a.final_state.price_history[next_month][first_observation.product_id]
+    assert first_observation.nominal_price_paise == config.product_price_paise
+    assert first_observation.demand_units > first_observation.supply_units
+    expected = round(first_observation.nominal_price_paise * (1 + 1_000 * (first_observation.demand_units-first_observation.supply_units) / (10_000 * max(first_observation.supply_units, 1))))
+    assert second_observation.nominal_price_paise == expected
+    assert run_a.metrics == run_b.metrics
+    assert run_a.final_state.price_history == run_b.final_state.price_history
+    assert run_a.metrics[0].markets[0].real_price_basis_points == 10_000
+    assert run_a.metrics[1].markets[0].nominal_price_paise == second_observation.nominal_price_paise
+
+
+def test_dynamic_price_zero_supply_and_bounds():
+    config = replace(small_config(), months=1,
+                     dynamic_price_config=DynamicPriceConfig(100_000, 1, 2_000, 30_000, START))
+    sim = MinimalEconomySimulation(config)
+    previous = (START.replace(day=1) - __import__("datetime").timedelta(days=1)).replace(day=1)
+    product_id = next(iter(sim.state.products))
+    sim._active_month = START
+    sim.event_transactions.execute_event(UUID(int=99), "seeded-observation",
+        lambda old: replace(old, price_history={previous: {product_id: PriceObservation(previous, product_id, 25_000, 10, 0, 10_000)}}),
+        validate=lambda: None)
+    sim._stage_information(sim.state, None, None)
+    assert sim.state.products[product_id].price_paise == 30_000
+    down = MinimalEconomySimulation(replace(config, product_price_paise=3_000))
+    down_product_id = next(iter(down.state.products))
+    down.event_transactions.execute_event(UUID(int=100), "seeded-observation-two",
+        lambda old: replace(old, price_history={previous: {down_product_id: PriceObservation(previous, down_product_id, 3_000, 0, 10, 1_200)}}),
+        validate=lambda: None)
+    down._active_month = START
+    down._stage_information(down.state, None, None)
+    assert down.state.products[down_product_id].price_paise == 2_000
+
+
+def test_dynamic_pricing_integrates_with_government_and_fixed_price_mode_stays_fixed():
+    base = small_config()
+    dynamic = replace(base, months=2,
+        dynamic_price_config=DynamicPriceConfig(500, 1, 1_000, 50_000, START))
+    sim = MinimalEconomySimulation(dynamic,
+        government_config=GovernmentConfig(wage_tax_rate_basis_points=500))
+    result = sim.run()
+    sim.ledger.assert_invariants()
+    assert len(result.final_state.price_history) == 2
+    assert len(result.final_state.government_actuals) == 2
+    fixed = MinimalEconomySimulation(replace(base, months=2)).run()
+    assert not fixed.final_state.price_history
+    assert all(metric.markets[0].price_paise == base.product_price_paise for metric in fixed.metrics)
 
 
 def _reproducibility_signature(run):

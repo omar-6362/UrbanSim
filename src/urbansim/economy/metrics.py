@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from urbansim.economy.model import EconomyState, EmploymentStatus
+from urbansim.economy.model import (
+    EconomyState, EmploymentStatus, ExternalTradeConfig, ExternalTradeDirection,
+    GovernmentMonthlyActual, ShockApplicationRecord,
+)
 from urbansim.finance import EntrySide, Ledger, TransactionStatus
 from urbansim.simulation.scheduler import ReproducibilityMetadata
 
@@ -39,6 +42,8 @@ class FirmMetrics:
     wage_cost_paise: int
     profit_paise: int
     closing_cash_paise: int
+    imported_units: int = 0
+    exported_units: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +53,24 @@ class ProductMarketMetrics:
     aggregate_demand_units: int
     fulfilled_units: int
     unmet_demand_units: int
+    nominal_price_paise: int = 0
+    real_price_basis_points: int = 10_000
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalTradeMetrics:
+    """Monthly foreign-side totals; positive net position is payable."""
+
+    month: datetime
+    foreign_currency_code: str
+    imports_quantity_units: int
+    exports_quantity_units: int
+    import_value_foreign_minor: int
+    export_value_foreign_minor: int
+    import_converted_value_paise: int
+    export_converted_value_paise: int
+    net_settlement_change_foreign_minor: int
+    closing_settlement_position_foreign_minor: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +90,9 @@ class MonthlyMetrics:
     rejected_events: int
     metadata: ReproducibilityMetadata
     configuration_version: str
+    government_actual: GovernmentMonthlyActual | None = None
+    external_trade: ExternalTradeMetrics | None = None
+    shock_applications: tuple[ShockApplicationRecord, ...] = ()
 
 
 def build_monthly_metrics(
@@ -79,6 +105,7 @@ def build_monthly_metrics(
     failed_events: int,
     rejected_events: int,
     configuration_version: str,
+    external_trade_config: ExternalTradeConfig | None = None,
 ) -> MonthlyMetrics:
     next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     period_tx = tuple(
@@ -156,18 +183,36 @@ def build_monthly_metrics(
     records = [event for event in state.events if event.month == month]
     firms: list[FirmMetrics] = []
     inventory_reconciled = True
+    imported_by_firm = {firm_id: 0 for firm_id in state.firms}
+    exported_by_firm = {firm_id: 0 for firm_id in state.firms}
+    for trade in (item for item in records if item.event_type in {"external_import", "external_export"}):
+        trade_record = next((item for item in state.external_trade_records
+                             if item.event_id == trade.event_id), None)
+        if trade_record is None:
+            inventory_reconciled = False
+            continue
+        target = imported_by_firm if trade_record.direction is ExternalTradeDirection.IMPORT else exported_by_firm
+        for firm_id, quantity in trade_record.firm_quantities:
+            if firm_id not in target:
+                inventory_reconciled = False
+            else:
+                target[firm_id] += quantity
     for firm_id, firm in sorted(state.firms.items(), key=lambda item: item[0].int):
         production = sum(event.quantity_units for event in records if event.event_type == "production" and event.entity_ids == (firm_id,))
         sales = sum(event.quantity_units for event in records if event.event_type == "sale" and len(event.entity_ids) > 1 and event.entity_ids[1] == firm_id)
         opening = opening_inventory.get((firm_id, firm.product_id), 0)
         closing = state.inventory_units.get((firm_id, firm.product_id), 0)
-        # Opening inventory is supplied in the dedicated inventory baseline
-        # map; only current-period production and sales enter this identity.
-        inventory_reconciled &= opening + production - sales == closing
+        # Opening inventory is supplied separately; current production, trade
+        # allocation, sales and closing stock reconcile independently of value.
+        inventory_reconciled &= (
+            opening + production + imported_by_firm[firm_id]
+            - exported_by_firm[firm_id] - sales == closing
+        )
         firms.append(FirmMetrics(
             firm_id, production, sales, closing,
             revenue[firm_id], wages[firm_id], revenue[firm_id] - wages[firm_id],
             ledger.balance_paise(firm.cash_account_id),
+            imported_by_firm[firm_id], exported_by_firm[firm_id],
         ))
 
     markets: list[ProductMarketMetrics] = []
@@ -177,7 +222,30 @@ def build_monthly_metrics(
         # preferred-but-unaffordable quantities are not market demand.
         aggregate = sum(item.affordable_units for item in product_demand)
         fulfilled = sum(item.fulfilled_units for item in product_demand)
-        markets.append(ProductMarketMetrics(product_id, product.price_paise, aggregate, fulfilled, aggregate - fulfilled))
+        observation = state.price_history.get(month, {}).get(product_id)
+        nominal = product.price_paise if observation is None else observation.nominal_price_paise
+        real = 10_000 if observation is None else observation.real_price_basis_points
+        markets.append(ProductMarketMetrics(product_id, nominal, aggregate, fulfilled,
+                                             aggregate - fulfilled, nominal, real))
+
+    external_trade = None
+    if external_trade_config is not None:
+        trade_records = [item for item in state.external_trade_records if item.month == month]
+        imports = [item for item in trade_records if item.direction is ExternalTradeDirection.IMPORT]
+        exports = [item for item in trade_records if item.direction is ExternalTradeDirection.EXPORT]
+        external_trade = ExternalTradeMetrics(
+            month,
+            external_trade_config.foreign_currency_code,
+            sum(item.quantity_units for item in imports),
+            sum(item.quantity_units for item in exports),
+            sum(item.foreign_value_minor for item in imports),
+            sum(item.foreign_value_minor for item in exports),
+            sum(item.converted_value_paise for item in imports),
+            sum(item.converted_value_paise for item in exports),
+            sum(item.settlement_position_change_foreign_minor for item in trade_records),
+            sum(item.settlement_position_change_foreign_minor
+                for item in state.external_trade_records if item.month <= month),
+        )
 
     ledger.assert_invariants()
     return MonthlyMetrics(
@@ -196,4 +264,7 @@ def build_monthly_metrics(
         rejected_events,
         metadata,
         configuration_version,
+        state.government_actuals.get(month),
+        external_trade,
+        tuple(item for item in state.shock_applications if item.month == month),
     )

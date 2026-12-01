@@ -22,8 +22,14 @@ def output_units(state: EconomyState, firm_id: UUID) -> int:
     return min(firm.capacity_units_per_month, effective_hours // firm.labour_hours_per_unit)
 
 
-def apply_production(state: EconomyState, firm_id: UUID, month: datetime, event_id: UUID) -> EconomyState:
-    produced = output_units(state, firm_id)
+def apply_production(
+    state: EconomyState, firm_id: UUID, month: datetime, event_id: UUID,
+    output_multiplier_basis_points: int = 10_000,
+) -> EconomyState:
+    if isinstance(output_multiplier_basis_points, bool) or not isinstance(output_multiplier_basis_points, int) or output_multiplier_basis_points < 0:
+        raise ValueError("output multiplier must be a non-negative integer basis-point value")
+    feasible_output = output_units(state, firm_id)
+    produced = min(feasible_output, feasible_output * output_multiplier_basis_points // 10_000)
     firm = state.firms[firm_id]
     key = (firm_id, firm.product_id)
     inventory = dict(state.inventory_units)

@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, fields, replace
-from datetime import datetime
+from fractions import Fraction
+from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import datetime, timedelta
 from typing import Callable
 from uuid import UUID
 
+from urbansim.economy.accounting_contracts import validate_m3_financial_contracts
+from urbansim.economy.banking import (
+    BankingConfig,
+    BankingError,
+    BankPosition,
+    bank_position as calculate_bank_position,
+    plan_default_interest,
+    plan_firm_loan,
+    plan_installment,
+    plan_recovery,
+)
 from urbansim.economy.initialization import InitialEconomy, initialize_economy, stable_id
 from urbansim.economy.labour import apply_match, match_applications, submit_applications
 from urbansim.economy.market import SalePlan, apply_sale, form_demand, plan_sales
 from urbansim.economy.metrics import MonthlyMetrics, build_monthly_metrics
+from urbansim.economy.government import assessment_transaction, collection_transaction, update_liability, wage_tax_paise
 from urbansim.economy.model import (
     CONFIG_VERSION,
     DomainEventRecord,
@@ -22,9 +36,22 @@ from urbansim.economy.model import (
     EmploymentStatus,
     HouseholdContribution,
     LaborApplication,
+    LoanStatus,
+    GovernmentConfig,
+    GovernmentDebtHolding,
+    GovernmentMonthlyActual,
+    ExternalTradeConfig,
+    ExternalTradeDirection,
+    ShockConfig,
+    ShockKind,
+    ShockApplicationRecord,
+    PriceObservation,
+    FinancialPartyReference,
+    FinancialPartyType,
     SOFTWARE_VERSION,
 )
 from urbansim.economy.production import apply_production
+from urbansim.economy.trade import apply_trade_record, plan_trade_record
 from urbansim.finance import EntrySide, JournalEntry, JournalTransaction, Ledger
 from urbansim.simulation.event_transaction import (
     EconomicEventOutcome,
@@ -77,23 +104,37 @@ class SimulationRun:
     final_state: EconomyState
     posted_transactions: tuple[JournalTransaction, ...]
     event_history: tuple[SimulationEvent[object], ...]
+    external_trade_config: ExternalTradeConfig | None = None
+    shock_configs: tuple[ShockConfig, ...] = ()
 
 
 def _snapshot_projection(state: EconomyState) -> dict[str, object]:
     """Produce a primitive-only projection for scheduler's recursive freezer."""
-    return {
+    def provenance(item) -> tuple[int, str, str] | None:
+        value = item.provenance
+        return None if value is None else (value.seed, value.config_version, value.source)
+
+    projection: dict[str, object] = {
         "individuals": tuple(sorted(
             (str(key), item.skill_category, item.productivity_permille,
              item.reservation_wage_paise, item.hours_available_per_month,
              item.preferred_units_per_month, str(item.cash_account_id),
              str(item.wage_income_account_id), str(item.consumption_expense_account_id),
              str(item.household_contribution_expense_account_id), item.status.value,
+             str(item.tax_payable_account_id) if item.tax_payable_account_id else None,
+             str(item.tax_expense_account_id) if item.tax_expense_account_id else None,
+             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
             for key, item in state.individuals.items()
         )),
         "households": tuple(sorted(
             (str(key), str(item.cash_account_id), str(item.contribution_income_account_id),
-             str(item.shared_expense_account_id), item.provenance.seed,
+             str(item.shared_expense_account_id),
+             str(item.transfer_income_account_id) if item.transfer_income_account_id else None,
+             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
+             item.provenance.seed,
              item.provenance.config_version, item.provenance.source)
             for key, item in state.households.items()
         )),
@@ -109,6 +150,9 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
              item.labour_hours_per_unit, item.wage_offer_paise,
              str(item.cash_account_id), str(item.opening_equity_account_id),
              str(item.wage_expense_account_id), str(item.sales_income_account_id),
+             str(item.procurement_income_account_id) if item.procurement_income_account_id else None,
+             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
              item.preferred_skills,
              tuple((str(owner), share) for owner, share in item.ownership_shares_basis_points),
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
@@ -118,6 +162,12 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
             (str(key), item.name, item.unit, item.price_paise,
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
             for key, item in state.products.items()
+        )),
+        "price_history": tuple(sorted(
+            (month.isoformat(), str(product_id), record.nominal_price_paise,
+             record.demand_units, record.supply_units, record.real_price_basis_points)
+            for month, records in state.price_history.items()
+            for product_id, record in records.items()
         )),
         "vacancies": tuple(sorted(
             (str(key), item.required_skill, item.is_open,
@@ -155,7 +205,116 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
              str(item.transaction_id) if item.transaction_id else None)
             for item in state.events
         )),
+        "external_trade_records": tuple(sorted(
+            (str(item.event_id), item.month.isoformat(), item.direction.value,
+             str(item.product_id), item.domestic_unit_price_paise, item.quantity_units,
+             tuple((str(firm_id), quantity) for firm_id, quantity in item.firm_quantities),
+             item.foreign_currency_code, item.foreign_minor_units_per_unit,
+             item.external_unit_price_foreign_minor, item.foreign_value_minor,
+             item.exchange_rate_paise_per_foreign_unit_numerator,
+             item.exchange_rate_paise_per_foreign_unit_denominator,
+             item.exchange_rate_source, item.exchange_rate_at.isoformat(),
+             item.converted_value_paise, item.rounding_difference_numerator,
+             item.conversion_denominator, item.rounding_method)
+            for item in state.external_trade_records
+        )),
+        "shock_applications": tuple(sorted(
+            (str(item.shock_id), item.kind.value, item.month.isoformat(),
+             item.magnitude_basis_points, tuple(str(target) for target in item.target_ids),
+             item.affected_entity_count)
+            for item in state.shock_applications
+        )),
     }
+    if (state.bank is not None or state.deposit_accounts or state.government is not None
+            or state.government_debt_holdings or state.external_sector is not None
+            or state.opening_balances or state.loans or state.interest_rounding_records):
+        projection["m3_financial_records"] = {
+            "bank": None if state.bank is None else (
+                str(state.bank.bank_id), str(state.bank.reserve_asset_account_id),
+                str(state.bank.loan_asset_account_id), str(state.bank.equity_account_id),
+                str(state.bank.interest_receivable_account_id)
+                if state.bank.interest_receivable_account_id else None,
+                str(state.bank.interest_income_account_id)
+                if state.bank.interest_income_account_id else None,
+                str(state.bank.government_debt_asset_account_id)
+                if state.bank.government_debt_asset_account_id else None,
+                str(state.bank.government_debt_interest_income_account_id)
+                if state.bank.government_debt_interest_income_account_id else None,
+                provenance(state.bank),
+            ),
+            "deposits": tuple(sorted(
+                (str(key), str(item.bank_id), item.depositor.party_type.value,
+                 str(item.depositor.party_id), str(item.depositor_asset_account_id),
+                 str(item.bank_liability_account_id), provenance(item))
+                for key, item in state.deposit_accounts.items()
+            )),
+            "government": None if state.government is None else (
+                str(state.government.government_id), str(state.government.treasury_deposit_id),
+                str(state.government.wage_tax_income_account_id),
+                str(state.government.purchases_expense_account_id),
+                str(state.government.transfers_expense_account_id),
+                str(state.government.debt_liability_account_id),
+                str(state.government.interest_expense_account_id),
+                str(state.government.cash_account_id) if state.government.cash_account_id else None,
+                str(state.government.tax_receivable_account_id) if state.government.tax_receivable_account_id else None,
+                provenance(state.government),
+            ),
+            "debt_holdings": tuple(sorted(
+                (str(key), str(item.government_id), item.holder.party_type.value,
+                 str(item.holder.party_id), str(item.holder_asset_account_id),
+                 str(item.government_liability_account_id), item.principal_issued_paise,
+                 item.debt_repaid_paise, provenance(item))
+                for key, item in state.government_debt_holdings.items()
+            )),
+            "government_tax_liabilities": tuple(sorted(
+                (str(key), item.assessed_paise, item.collected_paise)
+                for key, item in state.government_tax_liabilities.items()
+            )),
+            "government_actuals": tuple(sorted(
+                (month.isoformat(), actual.tax_assessed_paise, actual.tax_collected_paise,
+                 actual.purchases_paise, actual.transfers_paise, actual.borrowing_paise,
+                 actual.principal_repaid_paise, actual.interest_paid_paise,
+                 actual.fiscal_balance_paise, actual.opening_debt_paise,
+                 actual.closing_debt_paise)
+                for month, actual in state.government_actuals.items()
+            )),
+            "external_sector": (
+                None if state.external_sector is None
+                else (str(state.external_sector.external_sector_id),
+                      tuple(str(account_id) for account_id in state.external_sector.account_ids),
+                      state.external_sector.settlement_currency_code,
+                      state.external_sector.settlement_position_foreign_minor,
+                      provenance(state.external_sector))
+            ),
+            "opening_balances": tuple(sorted(
+                (str(item.transaction_id), str(item.account_id), item.amount_paise)
+                for item in state.opening_balances
+            )),
+            "firm_loan_accounts": tuple(sorted(
+                (str(firm_id), str(item.loan_liability_account_id),
+                 str(item.interest_payable_account_id), str(item.interest_expense_account_id))
+                for firm_id, item in state.firms.items()
+                if item.loan_liability_account_id is not None
+            )),
+            "loans": tuple(sorted(
+                (str(key), str(item.firm_id), item.original_principal_paise,
+                 item.principal_outstanding_paise, item.principal_arrears_paise,
+                 item.accrued_interest_paise, item.interest_arrears_paise,
+                 item.annual_interest_rate_basis_points, item.day_count_basis,
+                 tuple((installment.due_at.isoformat(), installment.principal_paise)
+                       for installment in item.installments),
+                 item.next_installment_index, item.originated_at.isoformat(),
+                 item.last_accrued_at.isoformat(), item.missed_installments, item.status.value)
+                for key, item in state.loans.items()
+            )),
+            "interest_rounding": tuple(sorted(
+                (str(item.record_id), str(item.loan_id), item.accrued_at.isoformat(),
+                 item.unrounded_numerator, item.unrounded_denominator, item.rounded_paise,
+                 item.rounding_difference_numerator, item.method)
+                for item in state.interest_rounding_records
+            )),
+        }
+    return projection
 
 
 def _snapshot_registry() -> FreezeAdapterRegistry:
@@ -171,9 +330,67 @@ class MinimalEconomySimulation:
     stay aligned. A failed event is retained for explicit idempotent retry.
     """
 
-    def __init__(self, config: EconomyConfig = EconomyConfig()) -> None:
+    def __init__(
+        self,
+        config: EconomyConfig = EconomyConfig(),
+        *,
+        include_m3_foundation: bool = False,
+        banking_config: BankingConfig | None = None,
+        wage_tax_rate_basis_points: int | None = None,
+        government_config: GovernmentConfig | None = None,
+        external_trade_config: ExternalTradeConfig | None = None,
+        shocks: tuple[ShockConfig, ...] = (),
+    ) -> None:
+        if not isinstance(include_m3_foundation, bool):
+            raise TypeError("include_m3_foundation must be a bool")
+        if banking_config is not None and not isinstance(banking_config, BankingConfig):
+            raise TypeError("banking_config must be a BankingConfig or None")
+        if wage_tax_rate_basis_points is not None and (isinstance(wage_tax_rate_basis_points, bool)
+                or not isinstance(wage_tax_rate_basis_points, int)
+                or not 0 <= wage_tax_rate_basis_points <= 10_000):
+            raise ValueError("wage tax rate must be between 0 and 10000 basis points")
+        if government_config is not None and not isinstance(government_config, GovernmentConfig):
+            raise TypeError("government_config must be GovernmentConfig or None")
+        if external_trade_config is not None and not isinstance(external_trade_config, ExternalTradeConfig):
+            raise TypeError("external_trade_config must be ExternalTradeConfig or None")
+        shocks = tuple(shocks)
+        if any(not isinstance(item, ShockConfig) for item in shocks):
+            raise TypeError("shocks must contain ShockConfig values")
+        if len({item.shock_id for item in shocks}) != len(shocks):
+            raise ValueError("shock IDs must be globally unique")
+        if any(item.start_month < config.start_month for item in shocks):
+            raise ValueError("shock start_month cannot precede the simulation")
+        if (external_trade_config is not None
+                and (external_trade_config.exchange_rate_at.year,
+                     external_trade_config.exchange_rate_at.month)
+                > (config.start_month.year, config.start_month.month)):
+            raise ValueError("exchange-rate timestamp cannot be later than the first trade month")
         self.config = config
-        self.initial = initialize_economy(config)
+        self.government_config = government_config
+        self.external_trade_config = external_trade_config
+        self.shock_configs = tuple(sorted(shocks, key=lambda item: item.shock_id.int))
+        self.banking_config = banking_config
+        self.wage_tax_rate_basis_points = (government_config.wage_tax_rate_basis_points
+                                           if government_config is not None else wage_tax_rate_basis_points)
+        self._m3_foundation_enabled = (
+            include_m3_foundation or banking_config is not None
+            or self.wage_tax_rate_basis_points is not None
+            or government_config is not None or external_trade_config is not None
+        )
+        self.initial = initialize_economy(
+            config, include_m3_foundation=self._m3_foundation_enabled,
+            banking_config=banking_config, wage_tax_enabled=self.wage_tax_rate_basis_points is not None,
+        )
+        for shock in self.shock_configs:
+            valid_targets = (set(self.initial.state.firms) if shock.kind is ShockKind.SUPPLY
+                             else set(self.initial.state.individuals))
+            if shock.target_ids and not set(shock.target_ids) <= valid_targets:
+                raise ValueError("shock target does not match its supported agent type")
+        if government_config is not None and any(
+            firm_id not in self.initial.state.firms
+            for firm_id in government_config.procurement_firm_ids
+        ):
+            raise ValueError("government procurement references an unknown firm")
         self.state_cell = StateCell(self.initial.state)
         self.event_transactions = EconomicEventTransaction(self.initial.ledger, self.state_cell)
         self.scheduler = Scheduler(
@@ -183,7 +400,34 @@ class MinimalEconomySimulation:
         self.scheduler.rngs.setstate(self.initial.rng_states)
         self._namespace = self.initial.run_namespace
         self._configuration_fingerprint = self._config_fingerprint(config)
+        if self._m3_foundation_enabled:
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:m3-foundation-v1".encode("utf-8")
+            ).hexdigest()
+        if banking_config is not None:
+            payload = json.dumps(asdict(banking_config), sort_keys=True, separators=(",", ":"))
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:{payload}".encode("utf-8")
+            ).hexdigest()
+        if self.wage_tax_rate_basis_points is not None:
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:wage-tax:{self.wage_tax_rate_basis_points}".encode()
+            ).hexdigest()
+        if government_config is not None:
+            payload = json.dumps(asdict(government_config), sort_keys=True, default=str)
+            self._configuration_fingerprint = hashlib.sha256(f"{self._configuration_fingerprint}:{payload}".encode()).hexdigest()
+        if external_trade_config is not None:
+            payload = json.dumps(asdict(external_trade_config), sort_keys=True, default=str)
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:external-trade:{payload}".encode()
+            ).hexdigest()
+        if self.shock_configs:
+            payload = json.dumps([asdict(item) for item in self.shock_configs], sort_keys=True, default=str)
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:shocks:{payload}".encode()
+            ).hexdigest()
         self._applications: tuple[LaborApplication, ...] = ()
+        self._active_shocks: tuple[ShockConfig, ...] = ()
         self._decision_quantities: dict[UUID, int] = {}
         self._retries: dict[UUID, _RetryRequest] = {}
         self._failures: list[EventFailure] = []
@@ -193,7 +437,11 @@ class MinimalEconomySimulation:
         self._metrics: list[MonthlyMetrics] = []
         self._opening_cash: dict[UUID, int] = {}
         self._active_month = config.start_month
+        self._active_month_context: datetime | None = None
+        self._month_state_update_deferred = False
+        self._retry_needs_settlement_resume = False
         self._active_opening_inventory: dict[tuple[UUID, UUID], int] = {}
+        self._opening_government_debt = 0
 
         self.scheduler.register_event_handler("economy_month_open", self._month_open_event)
         for index in range(config.months):
@@ -233,6 +481,273 @@ class MinimalEconomySimulation:
     def metrics(self) -> tuple[MonthlyMetrics, ...]:
         return tuple(self._metrics)
 
+    @property
+    def bank_position(self) -> BankPosition:
+        if self.banking_config is None:
+            raise BankingError("banking is not configured for this simulation")
+        return calculate_bank_position(self.state_cell.value, self.ledger, self.banking_config)
+
+    def originate_firm_loan(
+        self,
+        loan_id: UUID,
+        firm_id: UUID,
+        principal_paise: int,
+        repayment_weights: tuple[int, ...],
+    ) -> EconomicEventOutcome | None:
+        """Request one configured firm loan through the event transaction API."""
+        if self.banking_config is None:
+            raise BankingError("banking is not configured for this simulation")
+        at = self.scheduler.clock.current_month
+        event_id = self._event_id(at, "loan_origination", str(loan_id))
+        transaction_id = stable_id(event_id, "journal")
+        fingerprint = self._fingerprint(
+            "loan_origination", loan_id, firm_id, principal_paise,
+            tuple(repayment_weights), asdict(self.banking_config),
+        )
+        plan = plan_firm_loan(
+            self.state_cell.value, self.ledger, self.banking_config,
+            loan_id, firm_id, principal_paise, repayment_weights, at,
+            event_id, transaction_id, fingerprint,
+        )
+        return self._apply_banking_plan(plan)
+
+    def recover_defaulted_loan(
+        self,
+        loan_id: UUID,
+        recovery_id: UUID,
+        principal_paise: int,
+        interest_paise: int,
+    ) -> EconomicEventOutcome | None:
+        """Post caller-specified principal and interest recovery amounts."""
+        if self.banking_config is None:
+            raise BankingError("banking is not configured for this simulation")
+        at = self.scheduler.clock.current_month
+        event_id = self._event_id(at, "loan_recovery", str(recovery_id))
+        transaction_id = stable_id(event_id, "journal")
+        fingerprint = self._fingerprint(
+            "loan_recovery", loan_id, recovery_id, principal_paise, interest_paise,
+        )
+        plan = plan_recovery(
+            self.state_cell.value, self.ledger, loan_id, recovery_id,
+            principal_paise, interest_paise, at, event_id, transaction_id,
+            fingerprint,
+        )
+        return self._apply_banking_plan(plan)
+
+    def _government_payment(self, kind: str, recipient_id: UUID, amount_paise: int):
+        state = self.state_cell.value
+        government = state.government
+        if government is None or government.cash_account_id is None:
+            raise ValueError("government operations are not enabled")
+        if isinstance(amount_paise, bool) or not isinstance(amount_paise, int) or amount_paise <= 0:
+            raise ValueError("government payment must be positive integer paise")
+        if kind == "procurement":
+            recipient = state.firms.get(recipient_id)
+            income_account = None if recipient is None else recipient.procurement_income_account_id
+            expense_account = government.purchases_expense_account_id
+            cash_account = None if recipient is None else recipient.cash_account_id
+        else:
+            recipient = state.households.get(recipient_id)
+            income_account = None if recipient is None else recipient.transfer_income_account_id
+            expense_account = government.transfers_expense_account_id
+            cash_account = None if recipient is None else recipient.cash_account_id
+        if recipient is None or income_account is None or cash_account is None:
+            raise ValueError(f"invalid government {kind} recipient")
+        event_id = self._event_id(self._active_month, f"government-{kind}", str(recipient_id))
+        tx_id = stable_id(event_id, "journal")
+        tx = JournalTransaction(tx_id, f"Government {kind}", (
+            JournalEntry(expense_account, EntrySide.DEBIT, amount_paise),
+            JournalEntry(government.cash_account_id, EntrySide.CREDIT, amount_paise),
+            JournalEntry(cash_account, EntrySide.DEBIT, amount_paise),
+            JournalEntry(income_account, EntrySide.CREDIT, amount_paise),
+        ), self._active_month)
+        event = DomainEventRecord(event_id, f"government-{kind}", self._active_month,
+                                  (government.government_id, recipient_id),
+                                  amount_paise=amount_paise, transaction_id=tx_id)
+        def validate_payment() -> str | None:
+            if self.government_config is not None:
+                spent = sum(event.amount_paise for event in self.state_cell.value.events
+                            if event.month.year == self._active_month.year
+                            and event.event_type in (
+                                "government-procurement", "government-transfer",
+                                "government-interest-payment",
+                            ))
+                if spent + amount_paise > self.government_config.annual_budget_paise:
+                    return "government annual spending budget exceeded"
+            if self.ledger.balance_paise(government.cash_account_id) < amount_paise:
+                return "government cash is insufficient"
+            return None
+        return self._attempt(event_id, f"government-{kind}", self._active_month,
+                             self._fingerprint(kind, recipient_id, amount_paise),
+                             lambda old: replace(old, events=[*old.events, event]), tx,
+                             validate_payment)
+
+    def procure_firm(self, firm_id: UUID, amount_paise: int):
+        return self._government_payment("procurement", firm_id, amount_paise)
+
+    def transfer_to_household(self, household_id: UUID, amount_paise: int):
+        return self._government_payment("transfer", household_id, amount_paise)
+
+    def issue_government_debt(self, holding_id: UUID, holder: FinancialPartyReference, amount_paise: int):
+        state, government = self.state_cell.value, self.state_cell.value.government
+        if government is None or government.cash_account_id is None or self.government_config is None:
+            raise ValueError("configured government is required for debt issuance")
+        if holding_id in state.government_debt_holdings:
+            raise ValueError("government debt holding ID already exists")
+        if not isinstance(holder, FinancialPartyReference):
+            raise TypeError("holder must be a FinancialPartyReference")
+        if isinstance(amount_paise, bool) or not isinstance(amount_paise, int) or amount_paise <= 0:
+            raise ValueError("debt issuance must be positive integer paise")
+        if holder.party_type is FinancialPartyType.BANK:
+            lender = state.bank
+            cash_id = None if lender is None else lender.reserve_asset_account_id
+            asset_id = None if lender is None else lender.government_debt_asset_account_id
+        else:
+            collection = {
+                FinancialPartyType.INDIVIDUAL: state.individuals,
+                FinancialPartyType.HOUSEHOLD: state.households,
+                FinancialPartyType.FIRM: state.firms,
+            }.get(holder.party_type)
+            if collection is None:
+                raise ValueError("government debt may be held only by domestic agents or the bank")
+            lender = collection.get(holder.party_id)
+            cash_id = None if lender is None else lender.cash_account_id
+            asset_id = None if lender is None else lender.government_debt_asset_account_id
+        if lender is None:
+            raise ValueError("unknown domestic debt holder")
+        if asset_id is None or cash_id is None:
+            raise ValueError("holder debt and settlement accounts are not initialized")
+        outstanding = self.ledger.balance_paise(government.debt_liability_account_id)
+        if outstanding + amount_paise > self.government_config.borrowing_limit_paise:
+            raise ValueError("government borrowing limit exceeded")
+        if self.ledger.balance_paise(cash_id) < amount_paise:
+            raise ValueError("lender has insufficient cash or reserves")
+        event_id = self._event_id(self._active_month, "government-borrowing", str(holding_id))
+        tx_id = stable_id(event_id, "journal")
+        tx = JournalTransaction(tx_id, "Government debt issuance", (
+            JournalEntry(government.cash_account_id, EntrySide.DEBIT, amount_paise),
+            JournalEntry(government.debt_liability_account_id, EntrySide.CREDIT, amount_paise),
+            JournalEntry(asset_id, EntrySide.DEBIT, amount_paise),
+            JournalEntry(cash_id, EntrySide.CREDIT, amount_paise),
+        ), self._active_month)
+        holding_record = GovernmentDebtHolding(
+            holding_id, government.government_id, holder, asset_id,
+            government.debt_liability_account_id,
+            principal_issued_paise=amount_paise,
+        )
+        event = DomainEventRecord(event_id, "government-borrowing", self._active_month,
+                                  (government.government_id, holder.party_id, holding_id),
+                                  amount_paise=amount_paise, transaction_id=tx_id)
+        return self._attempt(event_id, "government-borrowing", self._active_month,
+            self._fingerprint("government-borrowing", holding_id, holder, amount_paise),
+            lambda old: replace(old, government_debt_holdings={**old.government_debt_holdings,
+                          holding_id: holding_record}, events=[*old.events, event]), tx,
+            lambda: "government borrowing limit or lender funds changed"
+                if self.ledger.balance_paise(cash_id) < amount_paise or
+                   self.ledger.balance_paise(government.debt_liability_account_id) + amount_paise > self.government_config.borrowing_limit_paise else None)
+
+    def _service_government_debt(self) -> None:
+        config, state = self.government_config, self.state_cell.value
+        if config is None or state.government is None or not state.government.cash_account_id:
+            return
+        govt = state.government
+        cash = govt.cash_account_id
+        for holding_id in sorted(state.government_debt_holdings, key=lambda value: value.int):
+            holding = self.state_cell.value.government_debt_holdings[holding_id]
+            principal_balance = holding.principal_outstanding_paise
+            if principal_balance <= 0:
+                continue
+            principal = min(config.monthly_principal_repayment_paise, principal_balance)
+            interest = round(Fraction(principal_balance * config.annual_debt_interest_basis_points, 120_000))
+            total = principal + interest
+            if total <= 0 or self.ledger.balance_paise(cash) < total:
+                continue
+            lender_cash = (state.bank.reserve_asset_account_id if holding.holder.party_type is FinancialPartyType.BANK
+                           else getattr(self.state_cell.value.individuals.get(holding.holder.party_id) or
+                                        self.state_cell.value.households.get(holding.holder.party_id) or
+                                        self.state_cell.value.firms.get(holding.holder.party_id), "cash_account_id", None))
+            lender_income = (state.bank.government_debt_interest_income_account_id if holding.holder.party_type is FinancialPartyType.BANK
+                             else getattr(self.state_cell.value.individuals.get(holding.holder.party_id) or
+                                          self.state_cell.value.households.get(holding.holder.party_id) or
+                                          self.state_cell.value.firms.get(holding.holder.party_id), "government_debt_interest_income_account_id", None))
+            if lender_cash is None or lender_income is None:
+                raise EconomyInvariantError("government debt holder accounts are incomplete")
+            event_id = self._event_id(self._active_month, "government-debt-service", str(holding_id))
+            tx_id = stable_id(event_id, "journal")
+            entries = [JournalEntry(cash, EntrySide.CREDIT, total)]
+            if principal:
+                entries.extend((JournalEntry(govt.debt_liability_account_id, EntrySide.DEBIT, principal),
+                                JournalEntry(holding.holder_asset_account_id, EntrySide.CREDIT, principal),
+                                JournalEntry(lender_cash, EntrySide.DEBIT, principal)))
+            if interest:
+                entries.extend((JournalEntry(govt.interest_expense_account_id, EntrySide.DEBIT, interest),
+                                JournalEntry(lender_cash, EntrySide.DEBIT, interest),
+                                JournalEntry(lender_income, EntrySide.CREDIT, interest)))
+            tx = JournalTransaction(tx_id, "Government principal and interest service", tuple(entries), self._active_month)
+            payment_events = []
+            if principal:
+                payment_events.append(DomainEventRecord(event_id, "government-principal-repayment",
+                    self._active_month, (govt.government_id, holding.holder.party_id),
+                    amount_paise=principal, transaction_id=tx_id))
+            if interest:
+                interest_id = stable_id(event_id, "interest")
+                payment_events.append(DomainEventRecord(interest_id, "government-interest-payment",
+                    self._active_month, (govt.government_id, holding.holder.party_id),
+                    amount_paise=interest, transaction_id=tx_id))
+            updated = replace(holding, debt_repaid_paise=holding.debt_repaid_paise + principal)
+            self._attempt(event_id, "government-debt-service", self._active_month,
+                self._fingerprint("government-debt-service", holding_id, principal, interest),
+                lambda old: replace(old, government_debt_holdings={**old.government_debt_holdings,
+                              holding_id: updated}, events=[*old.events, *payment_events]), tx,
+                lambda: "government cash changed before debt service" if self.ledger.balance_paise(cash) < total else None)
+
+    def _apply_banking_plan(self, plan) -> EconomicEventOutcome | None:
+        outcome = self._attempt(
+            plan.event_id, plan.event_type, plan.effective_at, plan.fingerprint,
+            plan.prepare, plan.transaction,
+            lambda: plan.validate(self.state_cell.value),
+        )
+        self.scheduler.state = self.state_cell.value
+        return outcome
+
+    def _settle_banking(self) -> None:
+        if self.banking_config is None:
+            return
+        current = self.state_cell.value
+        for loan_id in sorted(current.loans, key=lambda value: value.int):
+            loan = self.state_cell.value.loans[loan_id]
+            if loan.status is LoanStatus.ACTIVE and loan.next_installment_index < len(loan.installments):
+                installment = loan.installments[loan.next_installment_index]
+                if (installment.due_at.year, installment.due_at.month) != (
+                    self._active_month.year, self._active_month.month
+                ):
+                    continue
+                key = f"{loan_id}:{loan.next_installment_index}"
+                event_id = self._event_id(installment.due_at, "loan_installment", key)
+                transaction_id = stable_id(event_id, "journal")
+                fingerprint = self._fingerprint(
+                    "loan_installment", loan_id, loan.next_installment_index,
+                    installment, loan.principal_outstanding_paise,
+                    loan.accrued_interest_paise,
+                )
+                plan = plan_installment(
+                    self.state_cell.value, self.ledger, self.banking_config,
+                    loan_id, event_id, transaction_id, fingerprint,
+                )
+                if plan is not None:
+                    self._apply_banking_plan(plan)
+            elif loan.status is LoanStatus.DEFAULTED:
+                end = self.scheduler.clock.advance().current_month - timedelta(microseconds=1)
+                event_id = self._event_id(end, "default_interest", str(loan_id))
+                transaction_id = stable_id(event_id, "journal")
+                fingerprint = self._fingerprint("default_interest", loan_id, end)
+                plan = plan_default_interest(
+                    self.state_cell.value, self.banking_config, loan_id,
+                    end, event_id, transaction_id, fingerprint,
+                )
+                if plan is not None:
+                    self._apply_banking_plan(plan)
+
     def _month_at(self, offset: int) -> datetime:
         year = self.config.start_month.year + (self.config.start_month.month - 1 + offset) // 12
         month = (self.config.start_month.month - 1 + offset) % 12 + 1
@@ -240,13 +755,7 @@ class MinimalEconomySimulation:
 
     @staticmethod
     def _config_fingerprint(config: EconomyConfig) -> str:
-        values = {
-            item.name: getattr(config, item.name).isoformat()
-            if isinstance(getattr(config, item.name), datetime)
-            else getattr(config, item.name)
-            for item in fields(config)
-        }
-        payload = json.dumps(values, sort_keys=True, separators=(",", ":"))
+        payload = json.dumps(asdict(config), sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _month_open_event(self, state: EconomyState, event: SimulationEvent[object]):
@@ -258,11 +767,24 @@ class MinimalEconomySimulation:
         month = self.scheduler.clock.current_month
         self._active_month = month
         state = self.state_cell.value
-        self._opening_cash = {
-            person.cash_account_id: self.ledger.balance_paise(person.cash_account_id)
-            for person in state.individuals.values()
-        }
-        self._active_opening_inventory = dict(state.inventory_units)
+        if self._active_month_context != month:
+            self._opening_government_debt = 0
+            if state.government is not None:
+                debt_balance = self.ledger.balance_paise(state.government.debt_liability_account_id)
+                current_month_events = [event for event in state.events if event.month == month]
+                prior_same_month_borrowing = sum(event.amount_paise for event in current_month_events
+                                                 if event.event_type == "government-borrowing")
+                prior_same_month_repayment = sum(event.amount_paise for event in current_month_events
+                                                 if event.event_type == "government-principal-repayment")
+                self._opening_government_debt = (
+                    debt_balance - prior_same_month_borrowing + prior_same_month_repayment
+                )
+            self._opening_cash = {
+                person.cash_account_id: self.ledger.balance_paise(person.cash_account_id)
+                for person in state.individuals.values()
+            }
+            self._active_opening_inventory = dict(state.inventory_units)
+            self._active_month_context = month
         close = self.scheduler.run_month()
         metadata = ReproducibilityMetadata(
             close.metadata.seed,
@@ -283,6 +805,7 @@ class MinimalEconomySimulation:
             final_state, self.ledger, month, self._opening_cash,
             self._active_opening_inventory, close.metadata,
             failed_count + phase_failures, rejected_count, CONFIG_VERSION,
+            self.external_trade_config,
         )
         self._closes.append(close)
         self._metrics.append(metrics)
@@ -294,7 +817,8 @@ class MinimalEconomySimulation:
         return SimulationRun(
             self.config, self.initial, tuple(self._closes), tuple(self._metrics),
             self.state_cell.value, self.ledger.posted_transactions,
-            tuple(self.scheduler.history),
+            tuple(self.scheduler.history), self.external_trade_config,
+            self.shock_configs,
         )
 
     def retry_failed_events(self) -> tuple[EconomicEventOutcome, ...]:
@@ -311,7 +835,23 @@ class MinimalEconomySimulation:
             )
             if outcome is not None:
                 outcomes.append(outcome)
+                if (request.month == self._active_month
+                    and request.event_type in {"external-import", "external-export"}
+                    and outcome.status is EconomicEventStatus.COMMITTED):
+                    self._retry_needs_settlement_resume = True
         self.scheduler.state = self.state_cell.value
+        if not any(request.month == self._active_month for request in self._retries.values()):
+            if self._retry_needs_settlement_resume:
+                self._stage_settlement(self.state_cell.value, None, self.scheduler.rngs)
+                self.scheduler.state = self.state_cell.value
+                if not any(request.month == self._active_month for request in self._retries.values()):
+                    self._retry_needs_settlement_resume = False
+            if (self._month_state_update_deferred
+                    and not any(request.month == self._active_month for request in self._retries.values())):
+                self._stage_state_update(self.state_cell.value, None, self.scheduler.rngs)
+                self.scheduler.state = self.state_cell.value
+                if not any(request.month == self._active_month for request in self._retries.values()):
+                    self._month_state_update_deferred = False
         return tuple(outcomes)
 
     def _event_id(self, month: datetime, event_type: str, key: str) -> UUID:
@@ -376,6 +916,49 @@ class MinimalEconomySimulation:
         return outcome
 
     def _stage_information(self, state, snapshot, rngs: SubsystemRngs):
+        current = self.state_cell.value
+        self._active_shocks = tuple(
+            shock for shock in self.shock_configs
+            if (shock.start_month.year, shock.start_month.month) <= (self._active_month.year, self._active_month.month)
+            and ((self._active_month.year - shock.start_month.year) * 12
+                 + self._active_month.month - shock.start_month.month) < shock.duration_months
+        )
+        for shock in self._active_shocks:
+            if any(item.shock_id == shock.shock_id and item.month == self._active_month
+                   for item in current.shock_applications):
+                continue
+            candidates = current.firms if shock.kind is ShockKind.SUPPLY else current.individuals
+            targets = tuple(sorted(shock.target_ids or tuple(candidates), key=lambda value: value.int))
+            record = ShockApplicationRecord(shock.shock_id, shock.kind, self._active_month,
+                                            shock.magnitude_basis_points, targets, len(targets))
+            event_id = self._event_id(self._active_month, "shock-application", str(shock.shock_id))
+            event = DomainEventRecord(event_id, "shock-application", self._active_month,
+                                      (shock.shock_id, *targets), quantity_units=len(targets))
+            self._attempt(event_id, "shock-application", self._active_month,
+                self._fingerprint("shock-application", record),
+                lambda old, record=record, event=event: replace(
+                    old, shock_applications=[*old.shock_applications, record],
+                    events=[*old.events, event]), None, lambda: None)
+            current = self.state_cell.value
+        pricing = self.config.dynamic_price_config
+        if pricing is None:
+            return current
+        previous_month = (self._active_month.replace(day=1) - timedelta(days=1)).replace(day=1)
+        observations = current.price_history.get(previous_month)
+        if observations:
+            products = dict(current.products)
+            for product_id, observation in observations.items():
+                product = products[product_id]
+                denominator = max(observation.supply_units, pricing.supply_epsilon_units)
+                raw = Fraction(product.price_paise * (10_000 * denominator + pricing.adjustment_basis_points * (observation.demand_units - observation.supply_units)), 10_000 * denominator)
+                mode = ROUND_HALF_EVEN if pricing.rounding == "half_even" else ROUND_HALF_UP
+                price = int((Decimal(raw.numerator) / Decimal(raw.denominator)).quantize(Decimal("1"), rounding=mode))
+                products[product_id] = replace(product, price_paise=max(1, min(pricing.maximum_price_paise, max(pricing.minimum_price_paise, price))))
+            event_id = self._event_id(self._active_month, "price-update", "domestic")
+            fingerprint = self._fingerprint("price-update", previous_month, tuple(sorted(
+                (str(key), item.price_paise) for key, item in products.items())))
+            self._attempt(event_id, "price-update", self._active_month, fingerprint,
+                          lambda old: replace(old, products=products), None, lambda: None)
         return self.state_cell.value
 
     def _stage_decisions(self, state, snapshot, rngs: SubsystemRngs):
@@ -445,6 +1028,7 @@ class MinimalEconomySimulation:
                 event_id, "production", self._active_month, fingerprint,
                 lambda old, firm_id=firm_id, event_id=event_id: apply_production(
                     old, firm_id, self._active_month, event_id,
+                    self._shock_multiplier(ShockKind.SUPPLY, firm_id),
                 ),
                 None, lambda: None,
             )
@@ -457,12 +1041,105 @@ class MinimalEconomySimulation:
         self._settle_household_contributions()
         if not self._record_effective_demand():
             return self.state_cell.value
+        if not self._settle_external_trade():
+            return self.state_cell.value
         for plan in plan_sales(self.state_cell.value):
             self._settle_sale(plan)
+        self._settle_banking()
+        self._service_government_debt()
+        self._settle_configured_government_spending()
         return self.state_cell.value
 
     def _stage_state_update(self, state, snapshot, rngs: SubsystemRngs):
+        current = self.state_cell.value
+        if any(request.month == self._active_month for request in self._retries.values()):
+            self._month_state_update_deferred = True
+            return current
+        pricing = self.config.dynamic_price_config
+        if pricing is not None:
+            records = {}
+            month_events = [event for event in current.events if event.month == self._active_month]
+            for product_id, product in current.products.items():
+                demand_units = sum(record.affordable_units for record in current.demand.values()
+                                   if record.month == self._active_month and record.product_id == product_id)
+                production_units = sum(event.quantity_units for event in month_events
+                                       if event.event_type == "production"
+                                       and event.entity_ids and event.entity_ids[0] in current.firms
+                                       and current.firms[event.entity_ids[0]].product_id == product_id)
+                opening_units = sum(quantity for (firm_id, pid), quantity in self._active_opening_inventory.items()
+                                    if pid == product_id)
+                imported_units = sum(item.quantity_units for item in current.external_trade_records
+                                     if item.month == self._active_month
+                                     and item.product_id == product_id
+                                     and item.direction is ExternalTradeDirection.IMPORT)
+                exported_units = sum(item.quantity_units for item in current.external_trade_records
+                                     if item.month == self._active_month
+                                     and item.product_id == product_id
+                                     and item.direction is ExternalTradeDirection.EXPORT)
+                base_price = self.config.product_price_paise
+                real_price = round(Fraction(product.price_paise * 10_000, base_price))
+                records[product_id] = PriceObservation(
+                    self._active_month, product_id, product.price_paise,
+                    demand_units,
+                    opening_units + production_units + imported_units - exported_units,
+                    real_price,
+                )
+            event_id = self._event_id(self._active_month, "price-observation", "domestic")
+            fingerprint = self._fingerprint("price-observation", tuple(sorted(
+                (str(key), value) for key, value in records.items())))
+            self._attempt(event_id, "price-observation", self._active_month, fingerprint,
+                          lambda old: replace(old, price_history={**old.price_history,
+                                                                  self._active_month: records}),
+                          None, lambda: None)
+            current = self.state_cell.value
+        govt = current.government
+        if govt is None or (
+            self.government_config is None and self.wage_tax_rate_basis_points is None
+        ):
+            return current
+        month_events = [event for event in current.events if event.month == self._active_month]
+        amount = lambda kind: sum(event.amount_paise for event in month_events if event.event_type == kind)
+        tax_assessed = amount("wage-tax-assessment")
+        tax_collected = amount("wage-tax-collection")
+        purchases = amount("government-procurement")
+        transfers = amount("government-transfer")
+        borrowing = amount("government-borrowing")
+        principal = amount("government-principal-repayment")
+        interest = amount("government-interest-payment")
+        closing_debt = self.ledger.balance_paise(govt.debt_liability_account_id)
+        if closing_debt != self._opening_government_debt + borrowing - principal:
+            raise EconomyInvariantError("government debt roll-forward does not reconcile")
+        actual = GovernmentMonthlyActual(
+            self._active_month, tax_assessed_paise=tax_assessed,
+            tax_collected_paise=tax_collected, purchases_paise=purchases,
+            transfers_paise=transfers, borrowing_paise=borrowing,
+            principal_repaid_paise=principal, interest_paid_paise=interest,
+            fiscal_balance_paise=tax_assessed - purchases - transfers - interest,
+            opening_debt_paise=self._opening_government_debt, closing_debt_paise=closing_debt,
+        )
+        actuals = dict(current.government_actuals)
+        actuals[self._active_month] = actual
+        event_id = self._event_id(self._active_month, "government-fiscal-close", "monthly")
+        self._attempt(event_id, "government-fiscal-close", self._active_month,
+            self._fingerprint("government-fiscal-close", actual),
+            lambda old: replace(old, government_actuals={**old.government_actuals,
+                                                         self._active_month: actual}),
+            None, lambda: None)
         return self.state_cell.value
+
+    def _settle_configured_government_spending(self) -> None:
+        config = self.government_config
+        if config is None:
+            return
+        if config.monthly_procurement_paise and config.procurement_firm_ids:
+            share, remainder = divmod(config.monthly_procurement_paise, len(config.procurement_firm_ids))
+            for index, firm_id in enumerate(sorted(config.procurement_firm_ids, key=lambda item: item.int)):
+                amount = share + (1 if index < remainder else 0)
+                if amount:
+                    self.procure_firm(firm_id, amount)
+        if config.monthly_transfer_per_household_paise:
+            for household_id in sorted(self.state_cell.value.households, key=lambda item: item.int):
+                self.transfer_to_household(household_id, config.monthly_transfer_per_household_paise)
 
     def _settle_wage(self, employment: Employment) -> None:
         person = self.initial.state.individuals[employment.individual_id]
@@ -491,13 +1168,50 @@ class MinimalEconomySimulation:
             )
             return replace(old, events=[*old.events, event])
 
-        self._attempt(
+        wage_outcome = self._attempt(
             event_id, "wage", self._active_month, fingerprint, prepare, transaction,
             lambda: (
                 "firm has insufficient cash for contracted wage"
                 if self.ledger.balance_paise(firm.cash_account_id) < amount else None
             ),
         )
+        if (self.wage_tax_rate_basis_points is not None and wage_outcome is not None
+                and wage_outcome.status is EconomicEventStatus.COMMITTED):
+            self._settle_wage_tax(person.individual_id, amount)
+
+    def _settle_wage_tax(self, person_id: UUID, gross_wage_paise: int) -> None:
+        amount = wage_tax_paise(gross_wage_paise, self.wage_tax_rate_basis_points)
+        if amount == 0:
+            return
+        person = self.state_cell.value.individuals[person_id]
+        assessment_id = self._event_id(self._active_month, "wage-tax-assessment", str(person_id))
+        assessment_tx_id = stable_id(assessment_id, "journal")
+        assessment = assessment_transaction(self.state_cell.value, person_id, amount, assessment_tx_id, self._active_month)
+        assessed_event = DomainEventRecord(assessment_id, "wage-tax-assessment", self._active_month,
+                                           (person_id,), amount_paise=amount, transaction_id=assessment_tx_id)
+        outcome = self._attempt(
+            assessment_id, "wage-tax-assessment", self._active_month,
+            self._fingerprint("wage-tax-assessment", person_id, amount),
+            lambda old: replace(update_liability(old, person_id, assessed=amount),
+                                events=[*old.events, assessed_event]),
+            assessment, lambda: None,
+        )
+        if outcome is None or outcome.status is not EconomicEventStatus.COMMITTED:
+            return
+        collected = min(amount, max(0, self.ledger.balance_paise(person.cash_account_id)))
+        if not collected:
+            return
+        collection_id = self._event_id(self._active_month, "wage-tax-collection", str(person_id))
+        transaction_id = stable_id(collection_id, "journal")
+        transaction = collection_transaction(self.state_cell.value, person_id, collected, transaction_id, self._active_month)
+        event = DomainEventRecord(collection_id, "wage-tax-collection", self._active_month,
+                                  (person_id,), amount_paise=collected, transaction_id=transaction_id)
+        self._attempt(collection_id, "wage-tax-collection", self._active_month,
+                      self._fingerprint("wage-tax-collection", person_id, collected),
+                      lambda old: replace(update_liability(old, person_id, collected=collected),
+                                           events=[*old.events, event]),
+                      transaction, lambda: ("insufficient individual cash for tax collection"
+                          if self.ledger.balance_paise(person.cash_account_id) < collected else None))
 
     def _settle_household_contributions(self) -> None:
         amount = self.config.monthly_household_contribution_paise
@@ -549,7 +1263,18 @@ class MinimalEconomySimulation:
             person.cash_account_id: self.ledger.balance_paise(person.cash_account_id)
             for person in state.individuals.values()
         }
-        demands = form_demand(state, self._active_month, cash)
+        demand = form_demand(state, self._active_month, cash)
+        demands = {}
+        for person_id, record in demand.items():
+            desired = record.desired_units
+            available_cash = cash.get(state.individuals[person_id].cash_account_id, 0)
+            for shock in self._active_shocks:
+                if shock.kind is ShockKind.DEMAND and (not shock.target_ids or person_id in shock.target_ids):
+                    desired = max(0, round(Fraction(desired * (10_000 + shock.magnitude_basis_points), 10_000)))
+                if shock.kind is ShockKind.FINANCIAL and (not shock.target_ids or person_id in shock.target_ids):
+                    available_cash = max(0, available_cash * (10_000 + shock.magnitude_basis_points) // 10_000)
+            affordable = min(desired, available_cash // state.products[record.product_id].price_paise)
+            demands[person_id] = replace(record, desired_units=desired, affordable_units=affordable)
         event_id = self._event_id(self._active_month, "demand", "citywide")
         fingerprint = self._fingerprint("demand", self.config.product_price_paise,
                                         tuple(sorted(self._decision_quantities.items(), key=lambda item: item[0].int)))
@@ -558,6 +1283,77 @@ class MinimalEconomySimulation:
         outcome = self._attempt(event_id, "demand", self._active_month, fingerprint,
                                 prepare, None, lambda: None)
         return outcome is not None and outcome.status is EconomicEventStatus.COMMITTED
+
+    def _shock_multiplier(self, kind: ShockKind, target_id: UUID) -> int:
+        multiplier = 10_000
+        for shock in self._active_shocks:
+            if shock.kind is kind and (not shock.target_ids or target_id in shock.target_ids):
+                multiplier = multiplier * (10_000 + shock.magnitude_basis_points) // 10_000
+        return multiplier
+
+    def _settle_external_trade(self) -> bool:
+        """Record external trade and stock movements before domestic sales.
+
+        Trade values and foreign settlement positions stay outside the
+        domestic Ledger. The only Ledger postings in the later sale loop are
+        actual cash transfers between domestic buyers and sellers.
+        """
+        config = self.external_trade_config
+        state = self.state_cell.value
+        if config is None or state.external_sector is None:
+            return True
+        for product_id in sorted(state.products, key=lambda item: item.int):
+            demand_units = sum(
+                record.affordable_units for record in self.state_cell.value.demand.values()
+                if record.month == self._active_month and record.product_id == product_id
+            )
+            current = self.state_cell.value
+            domestic_production = {firm_id: 0 for firm_id, firm in current.firms.items()
+                                   if firm.product_id == product_id}
+            already_exported = {firm_id: 0 for firm_id in domestic_production}
+            for event in current.events:
+                if (event.month == self._active_month and event.event_type == "production"
+                        and event.entity_ids and event.entity_ids[0] in domestic_production):
+                    domestic_production[event.entity_ids[0]] += event.quantity_units
+            for record in current.external_trade_records:
+                if (record.month == self._active_month and record.product_id == product_id
+                        and record.direction is ExternalTradeDirection.EXPORT):
+                    for firm_id, quantity in record.firm_quantities:
+                        already_exported[firm_id] += quantity
+            exportable = {
+                firm_id: max(
+                    0,
+                    self._active_opening_inventory.get((firm_id, product_id), 0)
+                    + domestic_production[firm_id] - already_exported[firm_id],
+                )
+                for firm_id in domestic_production
+            }
+            # Exports are limited to currently held domestic stock and happen
+            # before imports, so imported units cannot be re-exported in the
+            # same month. Import quantity then covers residual demand only.
+            for direction, event_type in (
+                (ExternalTradeDirection.EXPORT, "external-export"),
+                (ExternalTradeDirection.IMPORT, "external-import"),
+            ):
+                event_id = self._event_id(self._active_month, event_type, str(product_id))
+                if any(item.event_id == event_id for item in self.state_cell.value.external_trade_records):
+                    continue
+                record = plan_trade_record(
+                    self.state_cell.value, config, self._active_month,
+                    product_id, direction, demand_units, event_id,
+                    exportable_stock_by_firm=exportable if direction is ExternalTradeDirection.EXPORT else None,
+                )
+                if record is None:
+                    continue
+                fingerprint = self._fingerprint("external-trade", record)
+                outcome = self._attempt(
+                    event_id, event_type, self._active_month, fingerprint,
+                    lambda old, record=record: apply_trade_record(old, record),
+                    None, lambda: None,
+                )
+                if outcome is None or outcome.status is not EconomicEventStatus.COMMITTED:
+                    return False
+        return True
 
     def _settle_sale(self, plan: SalePlan) -> None:
         person = self.initial.state.individuals[plan.individual_id]
@@ -590,6 +1386,8 @@ class MinimalEconomySimulation:
 
     def _assert_invariants(self, state: EconomyState) -> None:
         self.ledger.assert_invariants()
+        if self._m3_foundation_enabled:
+            validate_m3_financial_contracts(state, self.ledger)
         if any(quantity < 0 for quantity in state.inventory_units.values()):
             raise EconomyInvariantError("inventory cannot be negative")
         active = state.active_employments()
@@ -626,16 +1424,62 @@ class MinimalEconomySimulation:
         month_events = [event for event in state.events if event.month == self._active_month]
         production_by_firm = {firm_id: 0 for firm_id in state.firms}
         sales_by_firm = {firm_id: 0 for firm_id in state.firms}
+        imported_by_firm = {firm_id: 0 for firm_id in state.firms}
+        exported_by_firm = {firm_id: 0 for firm_id in state.firms}
         for event in month_events:
             if event.event_type == "production":
                 production_by_firm[event.entity_ids[0]] += event.quantity_units
             elif event.event_type == "sale":
                 sales_by_firm[event.entity_ids[1]] += event.quantity_units
+        external_records = [item for item in state.external_trade_records
+                            if item.month == self._active_month]
+        external_events = {item.event_id: item for item in month_events
+                           if item.event_type in {"external_import", "external_export"}}
+        if set(external_events) != {item.event_id for item in external_records}:
+            raise EconomyInvariantError("external trade records and events do not reconcile")
+        for record in external_records:
+            event = external_events[record.event_id]
+            expected_type = ("external_import" if record.direction is ExternalTradeDirection.IMPORT
+                             else "external_export")
+            if (event.event_type != expected_type or event.quantity_units != record.quantity_units
+                    or event.amount_paise != 0 or event.transaction_id is not None):
+                raise EconomyInvariantError("external trade event must remain outside domestic Ledger")
+            if self.config.dynamic_price_config is not None:
+                observation = state.price_history.get(record.month, {}).get(record.product_id)
+                if (observation is None
+                        or record.domestic_unit_price_paise != observation.nominal_price_paise):
+                    raise EconomyInvariantError("trade record does not use that month's domestic price")
+            elif record.domestic_unit_price_paise != state.products[record.product_id].price_paise:
+                raise EconomyInvariantError("trade record does not use the configured fixed domestic price")
+            for firm_id, quantity in record.firm_quantities:
+                if firm_id not in state.firms or state.firms[firm_id].product_id != record.product_id:
+                    raise EconomyInvariantError("external trade references an incompatible firm")
+                if record.direction is ExternalTradeDirection.IMPORT:
+                    imported_by_firm[firm_id] += quantity
+                else:
+                    exported_by_firm[firm_id] += quantity
+        if len({item.event_id for item in state.external_trade_records}) != len(state.external_trade_records):
+            raise EconomyInvariantError("external trade event IDs must be unique")
+        if state.external_trade_records:
+            currencies = {item.foreign_currency_code for item in state.external_trade_records}
+            net_position = sum(item.settlement_position_change_foreign_minor
+                               for item in state.external_trade_records)
+            if len(currencies) != 1 or state.external_sector is None:
+                raise EconomyInvariantError("external settlement position has inconsistent currency scope")
+            if (state.external_sector.settlement_currency_code != next(iter(currencies))
+                    or state.external_sector.settlement_position_foreign_minor != net_position):
+                raise EconomyInvariantError("external settlement position does not reconcile to trade records")
+        elif (state.external_sector is not None
+              and state.external_sector.settlement_position_foreign_minor != 0):
+            raise EconomyInvariantError("external settlement position cannot exist without trade records")
         for firm_id, firm in state.firms.items():
             key = (firm_id, firm.product_id)
             opening = self._active_opening_inventory.get(key, 0)
             closing = state.inventory_units.get(key, 0)
-            if opening + production_by_firm[firm_id] - sales_by_firm[firm_id] != closing:
+            if exported_by_firm[firm_id] > opening + production_by_firm[firm_id]:
+                raise EconomyInvariantError("exports exceeded available domestic opening stock and production")
+            if (opening + production_by_firm[firm_id] + imported_by_firm[firm_id]
+                    - exported_by_firm[firm_id] - sales_by_firm[firm_id] != closing):
                 raise EconomyInvariantError(f"inventory flow does not reconcile for firm {firm_id}")
             if production_by_firm[firm_id] > firm.capacity_units_per_month:
                 raise EconomyInvariantError("production exceeded firm capacity")
@@ -652,16 +1496,24 @@ class MinimalEconomySimulation:
                 raise EconomyInvariantError("economic state event has no posted Ledger transaction")
             if event.event_type == "sale":
                 product = state.products[event.entity_ids[2]]
-                if event.amount_paise != event.quantity_units * product.price_paise:
-                    raise EconomyInvariantError("sale amount does not match sold quantity and fixed price")
+                observation = state.price_history.get(event.month, {}).get(product.product_id)
+                sale_price = product.price_paise if observation is None else observation.nominal_price_paise
+                if event.amount_paise != event.quantity_units * sale_price:
+                    raise EconomyInvariantError("sale amount does not match its historical monthly price")
 
         for household_id, household in state.households.items():
             recorded = sum(
                 item.amount_paise for item in state.contributions
                 if item.household_id == household_id
+            ) + sum(
+                event.amount_paise for event in state.events
+                if event.event_type == "government-transfer"
+                and event.entity_ids[-1] == household_id
             )
             if self.ledger.balance_paise(household.cash_account_id) != recorded:
-                raise EconomyInvariantError("household cash is not reconciled to explicit contributions")
+                raise EconomyInvariantError(
+                    "household cash is not reconciled to contributions and government transfers"
+                )
 
         for person_id, demand in state.demand.items():
             if demand.month == self._active_month and demand.fulfilled_units > demand.affordable_units:

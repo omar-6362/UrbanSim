@@ -64,7 +64,10 @@ def plan_sales(state: EconomyState) -> tuple[SalePlan, ...]:
         state.inventory_units.get((firm_id, product.product_id), 0)
         for firm_id in state.firms
     )
-    requests = {person_id: record.affordable_units for person_id, record in state.demand.items()}
+    requests = {
+        person_id: max(0, record.affordable_units - record.fulfilled_units)
+        for person_id, record in state.demand.items()
+    }
     allocated = proportional_allocation(requests, supply)
     remaining = {
         firm_id: state.inventory_units.get((firm_id, product.product_id), 0)
