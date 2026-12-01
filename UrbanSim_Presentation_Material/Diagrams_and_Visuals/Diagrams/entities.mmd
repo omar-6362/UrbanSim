@@ -1,0 +1,38 @@
+erDiagram
+  INDIVIDUAL ||--o{ MEMBERSHIP : has
+  HOUSEHOLD ||--o{ MEMBERSHIP : associates
+  INDIVIDUAL ||--o{ CONTRIBUTION : explicitly_pays
+  FIRM ||--o{ VACANCY : offers
+  INDIVIDUAL ||--o{ EMPLOYMENT : accepts
+  FIRM ||--o{ EMPLOYMENT : employs
+  FIRM ||--o{ INVENTORY : holds_physical
+  PRODUCT ||--o{ INVENTORY : identifies
+  INDIVIDUAL ||--o{ SALE : buys
+  FIRM ||--o{ SALE : sells
+  BANK ||--o{ DEPOSIT : owes
+  INDIVIDUAL ||--o{ DEPOSIT : may_hold
+  HOUSEHOLD ||--o{ DEPOSIT : may_hold
+  FIRM ||--o{ DEPOSIT : may_hold
+  GOVERNMENT ||--o{ DEPOSIT : may_hold
+  FIRM ||--o{ LOAN : borrower
+  BANK ||--o{ LOAN : lender
+  GOVERNMENT ||--o{ DEBT_HOLDING : liability
+  INDIVIDUAL ||--o{ DEBT_HOLDING : may_hold
+  FIRM ||--o{ DEBT_HOLDING : may_hold
+  BANK ||--o{ DEBT_HOLDING : may_hold
+  EXTERNAL_SECTOR ||--o{ TRADE_RECORD : records
+  PRODUCT ||--o{ TRADE_RECORD : traded
+
+  INDIVIDUAL { string id }
+  HOUSEHOLD { string id }
+  FIRM { string id }
+  BANK { string id }
+  GOVERNMENT { string id }
+  PRODUCT { string id }
+  MEMBERSHIP { date start date end }
+  EMPLOYMENT { int wage_paise int hours }
+  INVENTORY { int quantity_units }
+  DEPOSIT { int holder_asset int bank_liability }
+  LOAN { int bank_asset int borrower_liability }
+  DEBT_HOLDING { int lender_asset int government_liability }
+  TRADE_RECORD { int quantity_units int foreign_value int converted_paise }

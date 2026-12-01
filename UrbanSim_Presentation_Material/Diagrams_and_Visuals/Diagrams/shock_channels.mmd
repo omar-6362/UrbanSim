@@ -1,0 +1,11 @@
+flowchart LR
+  DemandShock[Demand shock: configured demand up/down] --> Demand[Affordable demand formation]
+  SupplyShock[Supply shock: configured output/availability reduction] --> Production[Production / supply]
+  FinancialShock[Financial availability shock: spendable affordability only] --> Budget[Individual affordability]
+  Demand --> Market[Market outcomes]
+  Production --> Market
+  Budget --> Market
+  Market --> Outcomes[Recorded monthly metrics and shock applications]
+  Outcomes --> Next[Next month / bounded configured duration]
+  FinancialShock -. no Ledger balance changes .-> Ledger[Domestic Ledger]
+  Deferred[Productivity and input/import-price shock types deferred] -. not in M3 .-> Next

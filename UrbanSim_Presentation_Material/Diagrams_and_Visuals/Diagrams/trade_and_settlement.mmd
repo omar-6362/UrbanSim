@@ -1,0 +1,13 @@
+flowchart LR
+  Prior[Prior-month completed demand/supply] --> Price[Current domestic price update]
+  Price --> Demand[Current-month affordable demand]
+  Demand --> Import[Import planning]
+  DomesticStock[Opening stock + current production] --> Export[Export cap / planning]
+  Price --> TradeValue[Configured external price and FX conversion]
+  Import --> Physical[Domestic physical availability]
+  Export --> Physical
+  TradeValue --> Record[External-sector trade and settlement records]
+  Record -. not posted as domestic Ledger cash by itself .-> Outside[Foreign settlement position]
+  Person[Domestic buyer cash] -->|only actual domestic sale| Firm[Domestic firm cash]
+  Firm --> Stock[Closing inventory reconciliation]
+  Physical --> Stock

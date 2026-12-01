@@ -1,0 +1,17 @@
+flowchart LR
+  Wage[Gross wage] --> Assess[Tax assessment]
+  Assess --> Payable[Individual payable + expense]
+  Assess --> Receivable[Government receivable + revenue]
+  Payable -->|separate collection| Cash[Government operational cash]
+  Receivable -->|settlement| Cash
+  Cash -->|non-market procurement| Firm[Firm cash / recipient revenue]
+  Cash -->|household transfer| Household[Household cash / recipient income]
+  Lender[Domestic agent cash or bank reserves] -->|borrowing / debt issuance| Cash
+  Cash -->|principal repayment| Lender
+  Cash -->|interest payment| Lender
+  Budget[Configured budget and monthly actuals] --> Fiscal[Fiscal balance]
+  Assess --> Fiscal
+  Firm --> Fiscal
+  Household --> Fiscal
+  Fiscal -->|debt roll-forward separate| Debt[Opening debt + borrowing − principal = closing debt]
+  Treasury[Government treasury bank deposit] -. separate / unused operationally .- Cash

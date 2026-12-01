@@ -1,0 +1,13 @@
+flowchart LR
+  A[Begin month / clock] --> B[Information update: prior observations, current price, active shocks]
+  B --> C[Individual decisions]
+  C --> D[Submission and validation]
+  D --> E[Labor matching and production]
+  E --> F[Scheduled events]
+  F --> G[Wages, tax, trade, sales and institutional settlement]
+  G --> H[Inventory and other state updates]
+  H --> I[Ledger, bank, fiscal and physical invariants]
+  I --> J[Metrics and monthly close snapshot]
+  J --> K[Advance clock]
+  Event[Event order: timestamp, priority, event ID] -. applies within month .-> F
+  Fail[Pre-commit failure retains retryable event; unresolved retry blocks close] -. controls .-> J

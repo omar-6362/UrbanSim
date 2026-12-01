@@ -1,0 +1,18 @@
+flowchart LR
+  Firm[Employer firm cash] -->|wage payment| Person[Individual cash]
+  Firm -->|wage expense / individual wage income| Wage[Wage accounts]
+  Person -->|purchase cash| Firm
+  Person -->|consumption expense| Consume[Consumption expense]
+  Firm -->|sales income| Revenue[Sales income]
+  Person -->|tax collection cash| Gov[Government operational cash]
+  Tax[Tax payable / expense] -. assessment & collection records .-> GovTax[Government receivable / revenue]
+  Gov -->|procurement| Business[Firm cash]
+  Gov -->|transfer| Household[Household cash]
+  LenderCash[Domestic lender cash] -->|debt purchase| Gov
+  BankReserve[Bank reserve asset] -->|bank debt purchase| Gov
+  Gov -->|principal and interest| LenderCash
+  Borrower[Borrower deposit asset + loan liability] <-->|origination creates matched deposit liability| Bank[Bank loan asset + deposit liability]
+  Import[Import physical units] -. external-sector record; no automatic domestic money .-> Stock[Domestic availability]
+  Export[Export physical units] -. external settlement record; not money creation .-> External[Aggregate external sector]
+  Domestic[Domestic Ledger journals] --> Ledger[Balances derived from posted journals]
+  Gov -. operational cash distinct from treasury deposit .-> Separate[Government treasury deposit]

@@ -1,0 +1,13 @@
+flowchart TB
+  Event[Domain event proposal] --> Prepare[Pure candidate-state preparation]
+  Prepare --> Validate[Validate identity, constraints and transaction]
+  Validate -->|rejected / failed before commit| NoCommit[No partial candidate or posting]
+  Validate -->|valid| Stage[Ledger stages immutable journal]
+  Stage --> Check[Accounts, sides, positive paise, balanced totals]
+  Check --> Post[Atomic post]
+  Post --> Replace[Replace candidate state]
+  Post --> History[Append immutable posted transaction]
+  Replace --> Close[Monthly reconciliation]
+  History --> Close
+  Note[Single process, in-memory boundary; not crash-safe or distributed]:::note
+  classDef note fill:#fff4d6,stroke:#c88;

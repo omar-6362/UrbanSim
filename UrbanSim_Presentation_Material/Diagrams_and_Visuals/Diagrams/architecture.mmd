@@ -1,0 +1,21 @@
+flowchart LR
+  Config[EconomyConfig and M3 configuration] --> Init[initialization.py]
+  Init --> State[EconomyState]
+  Init --> Ledger[finance Ledger]
+  Sim[economy simulation.py] --> Scheduler[Monthly Scheduler]
+  Scheduler --> Sim
+  Sim --> Labour[labour.py]
+  Sim --> Production[production.py]
+  Sim --> Market[market.py]
+  Sim --> Banking[banking.py]
+  Sim --> Government[government.py]
+  Sim --> Trade[trade.py]
+  Sim --> EventTx[EconomicEventTransaction]
+  EventTx --> Ledger
+  EventTx --> State
+  Sim --> Metrics[metrics.py]
+  Scheduler --> Close[Snapshot and monthly close]
+  Metrics --> Close
+  Proposal[Proposal / coordination / state-effects modules] -. separate infrastructure .-> State
+  GIS[Planned geospatial direction] -. roadmap direction .-> Sim
+  ML[Planned ML/adaptation vision] -. roadmap direction .-> Sim

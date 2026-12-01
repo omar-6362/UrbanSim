@@ -1,0 +1,15 @@
+flowchart LR
+  subgraph Origination[Loan origination]
+    BankAsset[Bank loan asset +] --> FirmLiability[Firm loan liability +]
+    BankDepositLiability[Bank deposit liability +] --> FirmDepositAsset[Firm deposit asset +]
+  end
+  FirmDepositAsset -->|eligible firm spending/repayment| Flow[Domestic settlement events]
+  Flow --> Reserve[Bank reserves]
+  FirmLiability -->|scheduled principal| Principal[Principal paid]
+  FirmLiability -->|separate accrual/payment| Interest[Interest receivable, income, arrears]
+  Principal --> BankAsset
+  Interest --> BankIncome[Bank interest income]
+  Reserve --> Liquidity[Liquidity / reserve safeguard]
+  BankAsset --> Solvency[Solvency / balance-sheet check]
+  BankDepositLiability --> Solvency
+  BankEquity[Equity] --> Solvency
