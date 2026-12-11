@@ -71,8 +71,11 @@ class EconomyConfig:
     productivity_score_weight: int = 1
     preference_units_min: int = 1
     preference_units_max: int = 5
+    adaptive_behavior_enabled: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.adaptive_behavior_enabled, bool):
+            raise TypeError("adaptive_behavior_enabled must be a bool")
         for name in (
             "population", "firm_count", "positions_per_firm", "household_size", "months",
             "initial_individual_cash_paise", "initial_firm_cash_paise",
@@ -974,6 +977,24 @@ class DemandRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class BehaviourParameterUpdateRecord:
+    individual_id: UUID
+    parameter_name: str
+    observation_month: datetime
+    update_month: datetime
+    previous_value: int
+    new_value: int
+    reason: str
+    desired_units: int
+    affordable_units: int
+    fulfilled_units: int
+    price_paise: int
+    minimum_value: int
+    maximum_value: int
+    rule_version: str
+
+
+@dataclass(frozen=True, slots=True)
 class DomainEventRecord:
     event_id: UUID
     event_type: str
@@ -1010,6 +1031,7 @@ class EconomyState:
     inventory_units: dict[tuple[UUID, UUID], int] = field(default_factory=dict)
     demand: dict[UUID, DemandRecord] = field(default_factory=dict)
     price_history: dict[datetime, dict[UUID, PriceObservation]] = field(default_factory=dict)
+    behaviour_parameter_updates: list[BehaviourParameterUpdateRecord] = field(default_factory=list)
     events: list[DomainEventRecord] = field(default_factory=list)
     bank: RepresentativeBank | None = None
     deposit_accounts: dict[UUID, DepositAccount] = field(default_factory=dict)

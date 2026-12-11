@@ -328,3 +328,7 @@ A working geospatial agent-based simulation platform
 capable of modelling urban economic interactions,
 analysing emergent economic patterns and studying
 the effects of ML-driven adaptive behaviour.
+
+## Roadmap and current milestone
+
+M0–M5 are complete; the M5 adaptive comparison is a synthetic verification exercise, not empirical validation. M6 — Experimentation is next. See the [project roadmap](ROADMAP.md), [M5 plan](M5_PLAN.md), and [M5 evaluation](M5_EVALUATION.md). M4 completion refers to the provisional South study-area pilot documented in [M4 acceptance](M4_ACCEPTANCE.md).

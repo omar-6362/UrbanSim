@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from uuid import UUID
 
 import geopandas as gpd
@@ -113,22 +113,70 @@ class SpatialData:
         return sorted(found, key=lambda item: (item["distance_m"], item["node_id"]))[:limit]
 
     def associate_entity_location(self, reference: EntityLocationReference) -> None:
-        """Register an optional location without changing an economic entity."""
-        self._require_ward(reference.ward_id)
-        if reference.building_id is not None:
-            building = self.buildings.loc[self.buildings["spatial_id"] == reference.building_id]
-            if building.empty or int(building.iloc[0]["ward_id"]) != reference.ward_id:
-                raise ValueError("building_id must identify a footprint associated with ward_id")
-        if reference.road_node_id is not None and reference.road_node_id not in self.road_graph:
-            raise ValueError("road_node_id is not present in the road graph")
+        """Register one optional location without changing an economic entity."""
+        self._validate_entity_location_reference(reference)
         self._entity_locations[reference.entity_id] = reference
+
+    def associate_initialized_entity_locations(
+        self,
+        initialized_entity_ids: Iterable[UUID],
+        references: Iterable[EntityLocationReference],
+    ) -> None:
+        """Register explicit locations for existing entities as one validated batch.
+
+        The caller supplies UUIDs from initialized simulation state and explicit
+        location references. This method never creates or modifies economic
+        entities, and it does not infer locations from spatial features.
+        """
+        initialized_ids = tuple(initialized_entity_ids)
+        if any(not isinstance(entity_id, UUID) for entity_id in initialized_ids):
+            raise TypeError("initialized_entity_ids must contain UUIDs")
+        initialized_id_set = set(initialized_ids)
+
+        batch = tuple(references)
+        if any(not isinstance(reference, EntityLocationReference) for reference in batch):
+            raise TypeError("references must contain EntityLocationReference values")
+        if any(not isinstance(reference.entity_id, UUID) for reference in batch):
+            raise TypeError("entity_id must be a UUID")
+        reference_ids = [reference.entity_id for reference in batch]
+        if len(reference_ids) != len(set(reference_ids)):
+            raise ValueError("an entity can appear only once in a location batch")
+
+        for reference in batch:
+            if reference.entity_id not in initialized_id_set:
+                raise ValueError(f"entity_id is not present in initialized entities: {reference.entity_id}")
+            self._validate_entity_location_reference(reference)
+            previous = self._entity_locations.get(reference.entity_id)
+            if previous is not None and previous != reference:
+                raise ValueError("an initialized entity already has a different location reference")
+
+        self._entity_locations.update((reference.entity_id, reference) for reference in batch)
 
     def location_for_entity(self, entity_id: UUID) -> EntityLocationReference | None:
         """Look up an entity's optional location reference."""
         return self._entity_locations.get(entity_id)
 
+    def _validate_entity_location_reference(self, reference: EntityLocationReference) -> None:
+        if not isinstance(reference, EntityLocationReference):
+            raise TypeError("reference must be an EntityLocationReference")
+        if not isinstance(reference.entity_id, UUID):
+            raise TypeError("entity_id must be a UUID")
+        self._require_ward(reference.ward_id)
+        if reference.building_id is not None:
+            building = self.buildings.loc[self.buildings["spatial_id"] == reference.building_id]
+            if (
+                building.empty
+                or pd.isna(building.iloc[0]["ward_id"])
+                or int(building.iloc[0]["ward_id"]) != reference.ward_id
+            ):
+                raise ValueError("building_id must identify a footprint associated with ward_id")
+        if reference.road_node_id is not None and reference.road_node_id not in self.road_graph:
+            raise ValueError("road_node_id is not present in the road graph")
+
     def _require_ward(self, ward_id: int) -> None:
-        if int(ward_id) not in self.ward_indicators:
+        normalized_id = int(ward_id)
+        loaded_ward_ids = set(map(int, self.wards["ward_id"]))
+        if normalized_id not in loaded_ward_ids or normalized_id not in self.ward_indicators:
             raise KeyError(f"Unknown study-area ward: {ward_id}")
 
 

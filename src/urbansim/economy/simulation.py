@@ -32,6 +32,7 @@ from urbansim.economy.model import (
     DomainEventRecord,
     EconomyConfig,
     EconomyState,
+    BehaviourParameterUpdateRecord,
     Employment,
     EmploymentStatus,
     HouseholdContribution,
@@ -187,6 +188,14 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
             (str(key), str(item.product_id), item.month.isoformat(),
              item.desired_units, item.affordable_units, item.fulfilled_units)
             for key, item in state.demand.items()
+        )),
+        "behaviour_parameter_updates": tuple(sorted(
+            (str(item.individual_id), item.parameter_name,
+             item.observation_month.isoformat(), item.update_month.isoformat(),
+             item.previous_value, item.new_value, item.reason,
+             item.desired_units, item.affordable_units, item.fulfilled_units,
+             item.price_paise, item.minimum_value, item.maximum_value, item.rule_version)
+            for item in state.behaviour_parameter_updates
         )),
         "contributions": tuple(sorted(
             (str(item.household_id), str(item.individual_id), item.month.isoformat(), item.amount_paise)
@@ -915,8 +924,86 @@ class MinimalEconomySimulation:
             ))
         return outcome
 
+    def _adapt_preferred_units(self, state: EconomyState) -> EconomyState:
+        previous_month = (self._active_month.replace(day=1) - timedelta(days=1)).replace(day=1)
+        affected = {
+            individual_id
+            for application in state.shock_applications
+            if application.month == previous_month
+            and application.magnitude_basis_points != 0
+            and application.kind in (ShockKind.DEMAND, ShockKind.FINANCIAL)
+            for individual_id in application.target_ids
+        }
+        proposals = []
+        for individual_id in sorted(state.individuals, key=lambda value: value.int):
+            record = state.demand.get(individual_id)
+            if record is None or record.month != previous_month or individual_id in affected:
+                continue
+            if record.desired_units > record.affordable_units:
+                continue
+            if record.affordable_units <= record.fulfilled_units:
+                continue
+            if self.config.dynamic_price_config is None:
+                price_paise = self.config.product_price_paise
+            else:
+                price_observation = state.price_history.get(previous_month, {}).get(record.product_id)
+                if price_observation is None:
+                    continue
+                price_paise = price_observation.nominal_price_paise
+            person = state.individuals[individual_id]
+            new_value = max(self.config.preference_units_min, person.preferred_units_per_month - 1)
+            if new_value == person.preferred_units_per_month:
+                continue
+            proposals.append(BehaviourParameterUpdateRecord(
+                individual_id=individual_id,
+                parameter_name="preferred_units_per_month",
+                observation_month=previous_month,
+                update_month=self._active_month,
+                previous_value=person.preferred_units_per_month,
+                new_value=new_value,
+                reason="affordable demand was not fully fulfilled",
+                desired_units=record.desired_units,
+                affordable_units=record.affordable_units,
+                fulfilled_units=record.fulfilled_units,
+                price_paise=price_paise,
+                minimum_value=self.config.preference_units_min,
+                maximum_value=self.config.preference_units_max,
+                rule_version="m5.2-v1",
+            ))
+        if not proposals:
+            return state
+
+        event_id = self._event_id(self._active_month, "preferred-units-adaptation", "individuals")
+        fingerprint = self._fingerprint("preferred-units-adaptation", tuple(proposals))
+        event = DomainEventRecord(
+            event_id, "behavioral-parameter-update", self._active_month,
+            tuple(item.individual_id for item in proposals), quantity_units=len(proposals),
+        )
+
+        def prepare(old: EconomyState) -> EconomyState:
+            individuals = dict(old.individuals)
+            for item in proposals:
+                person = individuals[item.individual_id]
+                individuals[item.individual_id] = replace(
+                    person, preferred_units_per_month=item.new_value,
+                )
+            return replace(
+                old,
+                individuals=individuals,
+                behaviour_parameter_updates=[*old.behaviour_parameter_updates, *proposals],
+                events=[*old.events, event],
+            )
+
+        self._attempt(
+            event_id, "preferred-units-adaptation", self._active_month,
+            fingerprint, prepare, None, lambda: None,
+        )
+        return self.state_cell.value
+
     def _stage_information(self, state, snapshot, rngs: SubsystemRngs):
         current = self.state_cell.value
+        if self.config.adaptive_behavior_enabled:
+            current = self._adapt_preferred_units(current)
         self._active_shocks = tuple(
             shock for shock in self.shock_configs
             if (shock.start_month.year, shock.start_month.month) <= (self._active_month.year, self._active_month.month)

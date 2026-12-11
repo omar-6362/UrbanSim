@@ -9,13 +9,14 @@ The operational area is eight contiguous South corporation wards (ward IDs **1, 
 ## Public Python interface
 
 ```python
-from uuid import UUID
+from urbansim.economy import EconomyConfig, initialize_economy
 from urbansim.geography import (
     EntityLocationReference,
     SpatialData,
     load_south_study_area,
 )
 
+initial = initialize_economy(EconomyConfig())
 spatial: SpatialData = load_south_study_area()
 ward_feature = spatial.wards.iloc[0]
 ward_id = int(ward_feature["ward_id"])
@@ -25,19 +26,19 @@ buildings = spatial.buildings_in_ward(ward_id)
 indicators = spatial.indicators_for_ward(ward_id)
 nearby_nodes = spatial.nearby_road_nodes(point, radius_m=1000, limit=10)
 
-# Supply an existing simulation entity UUID; this example creates no entity.
-existing_entity_uuid = UUID("00000000-0000-0000-0000-000000000001")
+# Use only UUIDs from entities that the economy initializer created.
+initialized_entity_ids = set(initial.state.individuals) | set(initial.state.households)
+existing_individual_id = sorted(initial.state.individuals, key=str)[0]
 reference = EntityLocationReference(
-    entity_id=existing_entity_uuid,
+    entity_id=existing_individual_id,
     ward_id=ward_id,
-    building_id=str(buildings.iloc[0]["spatial_id"]),  # optional
-    road_node_id=nearby_nodes[0]["node_id"],          # optional
+    # Add a building_id or road_node_id only when that link is explicitly known.
 )
-spatial.associate_entity_location(reference)
-assert spatial.location_for_entity(existing_entity_uuid) == reference
+spatial.associate_initialized_entity_locations(initialized_entity_ids, [reference])
+assert spatial.location_for_entity(existing_individual_id) == reference
 ```
 
-The example UUID is illustrative; callers must use an existing simulation entity UUID. Spatial query points must use EPSG:32643. `load_south_study_area()` reads the canonical D: project paths by default. Optional `project_root`, `study_dir`, `input_dir`, and `product_dir` parameters support local test layouts.
+Callers must select entity UUIDs from initialized simulation state. Spatial query points must use EPSG:32643. `load_south_study_area()` reads the canonical D: project paths by default. Optional `project_root`, `study_dir`, `input_dir`, and `product_dir` parameters support local test layouts.
 
 | Interface | Behavior |
 |---|---|
@@ -46,13 +47,16 @@ The example UUID is illustrative; callers must use an existing simulation entity
 | `buildings_in_ward(ward_id)` | Returns a copy of building footprints whose representative point is assigned to that ward. |
 | `nearby_road_nodes(point, radius_m, limit=10)` | Returns nearest topology nodes within a planar metre radius, ordered by distance then node ID. It is a proximity query, not routing or travel-time analysis. |
 | `indicators_for_ward(ward_id)` | Returns a copy of the prepared row of ward-level indicators. |
-| `associate_entity_location(reference)` / `location_for_entity(entity_id)` | Adds or retrieves an in-memory UUID-keyed location reference. Ward and optional building/road-node references are checked. |
+| `associate_initialized_entity_locations(entity_ids, references)` | Validates a batch against caller-supplied initialized UUIDs and the loaded wards, building footprints, and road graph, then registers it in memory. The batch is all-or-nothing; repeating an identical association is safe, while conflicting or duplicate associations fail. |
+| `associate_entity_location(reference)` / `location_for_entity(entity_id)` | Adds or retrieves one in-memory UUID-keyed location reference. This lower-level M4 method validates spatial references but does not check that the UUID belongs to initialized economy state. |
 
 `SpatialData` exposes `wards`, `roads`, `road_graph` (undirected topology), `routing_graph` (directed arcs), `buildings`, `osm_landuse`, and `ward_indicators`. Spatial IDs are derived from source or prepared IDs: `ward:<id>`, `osm_way:<id>`, `open_building:<source_row>`, `osm_<type>:<id>`, graph node IDs, and graph segment IDs. These are stable for the preserved inputs and processing output; they are not database primary keys.
 
 Associations use distinct conventions: road features list wards with positive-length intersection; OSM land-use polygons list wards with positive-area intersection; building `ward_id` and `ward_ids` currently reflect the same representative-point assignment (lowest-ID ward on a tie), and the `buildings_in_ward` query uses that field; graph nodes list wards containing their point. A boundary-crossing footprint can geometrically cross another ward while retaining only its representative-point ward association. Ward-level counts therefore follow the prepared indicator convention.
 
-To attach geography to an economic entity, keep its existing UUID and store an `EntityLocationReference` alongside `SpatialData`. Do not add GIS fields to the Ledger or use geographic IDs as financial account or transaction IDs. The registry is runtime-only and is not persisted.
+M5.1 adds `associate_initialized_entity_locations(...)` for explicit references to already initialized entities. The caller supplies the initialized individual and/or household UUIDs and a reference for each entity to associate. The full batch is validated before any reference is stored. Ward IDs must exist in the loaded ward layer and indicator table; optional building IDs must identify a footprint assigned to that ward by M4's representative-point convention; optional road-node IDs must exist in the loaded topology graph. The association is deterministic because no random assignment is performed. Repeating the same batch is idempotent; duplicate entity references or a conflicting prior association are rejected.
+
+Only provide building references when an independent, explicit source establishes that association. A footprint does not establish household or individual occupancy. No household membership, economic entity, account, transaction, or Ledger record is changed. The registry is runtime-only and is not persisted; location does not yet affect simulation decisions.
 
 ## Pilot layers and attribution
 

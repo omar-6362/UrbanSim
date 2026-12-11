@@ -58,5 +58,4 @@ reproducibility, modular architecture and maintainable code.
 
 ## Project Status
 
-Early development — project foundation and economic model
-specification.
+M0–M5 are complete. M5 includes bounded deterministic adaptation, an ML NO-GO decision, and a synthetic comparative evaluation. M6 — Experimentation is next; M7 — Interface and deployment remains pending. See the [project roadmap](docs/ROADMAP.md), [M5 plan](docs/M5_PLAN.md), and [M5 evaluation](docs/M5_EVALUATION.md).
