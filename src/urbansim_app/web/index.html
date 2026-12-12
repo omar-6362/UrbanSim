@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' qrc: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; worker-src data: blob: 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>UrbanSim · Bengaluru South</title>
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="./map.css">
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script type="module" src="./map.js"></script>
+</head>
+<body data-theme="dark">
+  <main id="map" aria-label="Bengaluru South eight-ward pilot map"></main>
+  <div id="ward-labels" aria-hidden="true"></div>
+
+  <section class="layer-panel glass" aria-label="Map layers">
+    <div class="panel-heading"><span class="eyebrow">MAP LAYERS</span><span class="live-dot"></span></div>
+    <label class="layer-row"><input id="wards-toggle" type="checkbox" checked><span class="swatch ward"></span><span>Ward boundaries</span><span class="count">8</span></label>
+    <label class="layer-row"><input id="roads-toggle" type="checkbox" checked><span class="swatch road"></span><span>OSM roads</span><span class="count">1,906</span></label>
+    <label class="layer-row"><input id="landuse-toggle" type="checkbox"><span class="swatch land"></span><span>OSM land use</span><span class="count">349</span></label>
+    <label class="layer-row"><input id="buildings-toggle" type="checkbox"><span class="swatch building"></span><span>Building footprints</span><span class="count">26,615</span></label>
+    <div class="opacity-control"><label for="landuse-opacity">Land use opacity</label><input id="landuse-opacity" type="range" min="10" max="85" value="48"></div>
+    <div class="opacity-control"><label for="building-opacity">Building opacity</label><input id="building-opacity" type="range" min="10" max="85" value="55"></div>
+    <div class="legend-title">VISUAL KEY</div>
+    <div class="legend-item"><span class="legend-boundary"></span>Operational ward edge</div>
+    <div class="legend-item"><span class="legend-road"></span>Road hierarchy</div>
+    <div class="legend-item"><span class="legend-land"></span>Tagged OSM land use</div>
+    <div class="legend-item"><span class="legend-building"></span>Flat footprint outline</div>
+    <button id="reset-layers" class="reset-layers" type="button">Restore default layers</button>
+    <div class="panel-foot">Pilot geography · display only</div>
+  </section>
+
+  <section class="search-box glass" aria-label="Geographical search">
+    <label class="eyebrow" for="geo-search">SEARCH GEOGRAPHY</label>
+    <input id="geo-search" type="search" autocomplete="off" placeholder="Ward, road or building ID…" aria-label="Search wards, roads, land-use features and buildings">
+    <div id="search-results" class="search-results" role="listbox" aria-label="Search results" hidden></div>
+  </section>
+
+  <section class="camera-panel glass" aria-label="Camera mode">
+    <button id="hybrid-camera" class="camera-button active" type="button">2.5D hybrid</button>
+    <button id="topdown-camera" class="camera-button" type="button">2D top-down</button>
+    <button id="reset-camera" class="reset-button" type="button" aria-label="Reset camera" title="Reset camera">↺</button>
+  </section>
+
+  <div id="map-status" class="map-status glass">Loading verified M4 layers…</div>
+  <div class="attribution">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://sites.research.google/gr/open-buildings/">Google Open Buildings v3</a> · provisional ward pilot</div>
+</body>
+</html>

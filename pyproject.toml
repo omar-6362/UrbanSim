@@ -20,9 +20,25 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+desktop = [
+    "PySide6-Essentials==6.12.1",
+]
+map = [
+    "PySide6-Addons==6.12.1",
+    "PySide6-WebEngine==6.12.1.140",
+    "geopandas>=1.1",
+    "networkx>=3.2",
+    "pyogrio>=0.11",
+]
+
+[project.scripts]
+urbansim-desktop = "urbansim_app.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+urbansim_app = ["web/*", "web/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

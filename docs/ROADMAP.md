@@ -13,16 +13,18 @@ This document restores the original project-level roadmap and records the curren
 | M4 — Bengaluru geospatial integration | Completed | Prepare and load the provisional South study-area geography and expose spatial queries and optional entity-location references. Completion is technical acceptance for the eight-ward pilot; limitations are recorded in [M4 acceptance](M4_ACCEPTANCE.md) and [M4 geography notes](M4_GEOGRAPHY.md). |
 | M5 — Adaptive agents / ML | Completed | M5.1 spatial association, M5.2 bounded deterministic adaptation, M5.3 ML NO-GO decision, and M5.4 comparative evaluation are complete. See [M5 plan](M5_PLAN.md) and [M5 evaluation](M5_EVALUATION.md). |
 | M6 — Experimentation | Completed | Four synthetic paired experiments at default scale, five seeds, and 12 months per arm; checkpoint resumption, aggregate checks, and full test suite complete. See [M6 plan](M6_PLAN.md) and [M6 evaluation](M6_EVALUATION.md). |
-| M7 — Functional simulation dashboard | Pending | Build a college-project dashboard for simulation configuration and execution, economic and spatial metrics, experiment visualisation, and a simple documented deployment. |
+| M7 — Functional simulation dashboard | Implemented and host-verified | Build a college-project dashboard for simulation configuration and execution, economic and spatial metrics, experiment visualisation, and a simple documented deployment. |
 
 “Completed” records milestone status, not empirical validation. M4’s study geography is provisional; see its documented source and coverage limitations. M5 and M6 close with synthetic evaluations, not empirical validation. M7 follows M6 in the original sequence.
 
+M7.1–M7.4 deliver the desktop shell, offline map, geographic inspection, simulation dashboard, and saved M6 comparisons. M7.5 adds exports and a portable Windows build. Fresh-Windows acceptance and system-level network verification remain open. See the [desktop guide](M7.5_DESKTOP_GUIDE.md) and [deployment acceptance report](M7.5_DEPLOYMENT_ACCEPTANCE.md).
+
 ## M7 preparation
 
-1. Review the current simulation APIs and select a small dashboard framework already available in the project environment.
+1. Continue with the existing PySide6 desktop application and inspect the simulation APIs before wiring configuration or execution. Keep simulation and interface responsibilities separate.
 2. Provide configuration controls for population, firms, seed, and run length using supported model settings; validate inputs before a run.
 3. Allow a user to start a simulation and view basic progress and completion status.
-4. Present existing economic metrics as simple tables and charts, with spatial views limited to the currently supported M4 geography and available spatial metrics.
+4. Present existing economic metrics as simple tables and charts, with spatial views limited to the currently supported M4 geography and available spatial indicators.
 5. Let users compare saved experiment outcomes and visualise paired differences without implying empirical or causal conclusions.
 6. Document local setup and one straightforward deployment path suitable for a college demonstration.
 

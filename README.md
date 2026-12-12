@@ -58,4 +58,4 @@ reproducibility, modular architecture and maintainable code.
 
 ## Project Status
 
-M0–M6 are complete. M6 closed with four synthetic paired experiments at 100 individuals, 10 firms, and five positions per firm, using five seeds over 12 months. Results are not empirical Bengaluru estimates, welfare measurements, or policy recommendations. M7 — Functional simulation dashboard is next. See the [project roadmap](docs/ROADMAP.md), [M6 plan](docs/M6_PLAN.md), and [M6 evaluation](docs/M6_EVALUATION.md).
+M0–M6 are complete. M7 delivers a PySide6 desktop dashboard with offline MapLibre geography, source-backed map inspection, simulation controls, saved M6 comparisons, CSV and JSON exports, and a portable Windows build. Deployment passed host-isolated testing. Fresh-Windows acceptance remains open. See the [roadmap](docs/ROADMAP.md), [desktop guide](docs/M7.5_DESKTOP_GUIDE.md), and [deployment acceptance report](docs/M7.5_DEPLOYMENT_ACCEPTANCE.md).
