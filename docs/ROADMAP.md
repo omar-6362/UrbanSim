@@ -12,10 +12,21 @@ This document restores the original project-level roadmap and records the curren
 | M3 — Complete semi-open economy | Completed | Extend the baseline with the documented bank, government, domestic prices, external trade, shocks, and reconciliations. See [M3 specification](M3_SPECIFICATION.md) and [M3 implementation plan](M3_IMPLEMENTATION_PLAN.md). |
 | M4 — Bengaluru geospatial integration | Completed | Prepare and load the provisional South study-area geography and expose spatial queries and optional entity-location references. Completion is technical acceptance for the eight-ward pilot; limitations are recorded in [M4 acceptance](M4_ACCEPTANCE.md) and [M4 geography notes](M4_GEOGRAPHY.md). |
 | M5 — Adaptive agents / ML | Completed | M5.1 spatial association, M5.2 bounded deterministic adaptation, M5.3 ML NO-GO decision, and M5.4 comparative evaluation are complete. See [M5 plan](M5_PLAN.md) and [M5 evaluation](M5_EVALUATION.md). |
-| M6 — Experimentation | Pending | Support controlled scenario runs, comparisons, sensitivity analysis, and clear reporting of uncertainty and outcomes. |
-| M7 — Interface and deployment | Pending | Provide a usable interface for configuring, running, comparing, and presenting simulations, with a documented deployment path. |
+| M6 — Experimentation | Completed | Four synthetic paired experiments at default scale, five seeds, and 12 months per arm; checkpoint resumption, aggregate checks, and full test suite complete. See [M6 plan](M6_PLAN.md) and [M6 evaluation](M6_EVALUATION.md). |
+| M7 — Functional simulation dashboard | Pending | Build a college-project dashboard for simulation configuration and execution, economic and spatial metrics, experiment visualisation, and a simple documented deployment. |
 
-“Completed” records milestone status, not empirical validation. M4’s study geography is provisional; see its documented source and coverage limitations. M5 closes with a synthetic paired evaluation, not empirical validation. M6 and M7 stay in their original sequence after M5.
+“Completed” records milestone status, not empirical validation. M4’s study geography is provisional; see its documented source and coverage limitations. M5 and M6 close with synthetic evaluations, not empirical validation. M7 follows M6 in the original sequence.
+
+## M7 preparation
+
+1. Review the current simulation APIs and select a small dashboard framework already available in the project environment.
+2. Provide configuration controls for population, firms, seed, and run length using supported model settings; validate inputs before a run.
+3. Allow a user to start a simulation and view basic progress and completion status.
+4. Present existing economic metrics as simple tables and charts, with spatial views limited to the currently supported M4 geography and available spatial metrics.
+5. Let users compare saved experiment outcomes and visualise paired differences without implying empirical or causal conclusions.
+6. Document local setup and one straightforward deployment path suitable for a college demonstration.
+
+Keep the dashboard as a thin interface over the existing simulation and metric APIs. Avoid production infrastructure, authentication systems, distributed workers, new economic mechanisms, and complex GIS processing unless a later approved scope requires them.
 
 ## Roadmap authority
 

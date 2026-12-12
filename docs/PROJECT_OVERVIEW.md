@@ -331,4 +331,4 @@ the effects of ML-driven adaptive behaviour.
 
 ## Roadmap and current milestone
 
-M0–M5 are complete; the M5 adaptive comparison is a synthetic verification exercise, not empirical validation. M6 — Experimentation is next. See the [project roadmap](ROADMAP.md), [M5 plan](M5_PLAN.md), and [M5 evaluation](M5_EVALUATION.md). M4 completion refers to the provisional South study-area pilot documented in [M4 acceptance](M4_ACCEPTANCE.md).
+M0–M6 are complete; M5's adaptive comparison and M6's four paired experiments are synthetic verification exercises, not empirical validation. M7 — Functional simulation dashboard is the next milestone. See the [project roadmap](ROADMAP.md), [M6 plan](M6_PLAN.md), and [M6 evaluation](M6_EVALUATION.md). M4 completion refers to the provisional South study-area pilot documented in [M4 acceptance](M4_ACCEPTANCE.md).
