@@ -1,0 +1,97 @@
+{
+  "baseline_settings": {
+    "economy": {
+      "adaptive_behavior_enabled": false,
+      "dynamic_price_config": null,
+      "firm_count": 10,
+      "hours_per_month": 160,
+      "household_size": 4,
+      "initial_firm_cash_paise": 100000000,
+      "initial_individual_cash_paise": 500000,
+      "labour_hours_per_unit": 20,
+      "maximum_wage_paise": 250000,
+      "minimum_wage_paise": 150000,
+      "monthly_household_contribution_paise": 0,
+      "months": 12,
+      "population": 100,
+      "positions_per_firm": 5,
+      "preference_units_max": 5,
+      "preference_units_min": 1,
+      "product_price_paise": 25000,
+      "production_capacity_per_firm": 40,
+      "productivity_levels_permille": [
+        900,
+        1000,
+        1100
+      ],
+      "productivity_score_weight": 1,
+      "seed": 2027,
+      "skill_categories": [
+        "general",
+        "service",
+        "technical"
+      ],
+      "skill_preference_weight": 100,
+      "start_month": "2026-01-01 00:00:00+00:00",
+      "wage_offer_paise": 200000
+    },
+    "government": null,
+    "shocks": []
+  },
+  "csv": "financial_availability_2027.csv",
+  "csv_sha256": "37fa37b33d2e548f3ba08ee29781157ff3a91ec430300a5fca59e2c83aa1098a",
+  "experiment_id": "financial_availability",
+  "initial_conditions_matched": true,
+  "intervention_settings": {
+    "economy": {
+      "adaptive_behavior_enabled": false,
+      "dynamic_price_config": null,
+      "firm_count": 10,
+      "hours_per_month": 160,
+      "household_size": 4,
+      "initial_firm_cash_paise": 100000000,
+      "initial_individual_cash_paise": 500000,
+      "labour_hours_per_unit": 20,
+      "maximum_wage_paise": 250000,
+      "minimum_wage_paise": 150000,
+      "monthly_household_contribution_paise": 0,
+      "months": 12,
+      "population": 100,
+      "positions_per_firm": 5,
+      "preference_units_max": 5,
+      "preference_units_min": 1,
+      "product_price_paise": 25000,
+      "production_capacity_per_firm": 40,
+      "productivity_levels_permille": [
+        900,
+        1000,
+        1100
+      ],
+      "productivity_score_weight": 1,
+      "seed": 2027,
+      "skill_categories": [
+        "general",
+        "service",
+        "technical"
+      ],
+      "skill_preference_weight": 100,
+      "start_month": "2026-01-01 00:00:00+00:00",
+      "wage_offer_paise": 200000
+    },
+    "government": null,
+    "shocks": [
+      {
+        "duration_months": 3,
+        "kind": "ShockKind.FINANCIAL",
+        "magnitude_basis_points": -8000,
+        "shock_id": "00000000-0000-0000-0000-000000001773",
+        "start_month": "2026-04-01 00:00:00+00:00",
+        "target_ids": []
+      }
+    ]
+  },
+  "months": 12,
+  "rows": 24,
+  "seed": 2027,
+  "status": "complete"
+}

@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "files": {
+    "m4_git": {
+      "GIS_Source_Inputs/South_Study_Area/google_open_buildings.gpkg": {
+        "bytes": 7495680,
+        "sha256": "106e1e1ff8daf1b10732ed148459be5e3585ec60de7509d78bbe474dcc6f84c3"
+      },
+      "GIS_Source_Inputs/South_Study_Area/osm_landuse.gpkg": {
+        "bytes": 249856,
+        "sha256": "7a15b986d55ae498c47170ac878ac4f3ba24100e8fc6990de352a2017b0b2e91"
+      },
+      "GIS_Source_Inputs/South_Study_Area/osm_roads.gpkg": {
+        "bytes": 708608,
+        "sha256": "b0035137019dfd839913881fab7cc7d6b77e892cf49b5edfc6dbd9711a2b7d26"
+      },
+      "M4_GIS_Audit/spatial_integration_2026-12-10/road_routing.graphml": {
+        "bytes": 9525375,
+        "sha256": "ccb35c72bafceb331aadb39b6bc37eb5b58cda345b458d27ff27661f1487da92"
+      },
+      "M4_GIS_Audit/spatial_integration_2026-12-10/road_topology.graphml": {
+        "bytes": 5549660,
+        "sha256": "e43e2417282a00568c6dfe938ee4b458cf86e76d66755091d2925b1d42acc981"
+      }
+    },
+    "m4_git_reuse_terms_unresolved": {
+      "M4_GIS_Audit/spatial_integration_2026-12-10/ward_spatial_indicators.csv": {
+        "bytes": 3910,
+        "sha256": "44bd6e268259c32235d44157a3589156843f12d4acf3def5922157275108c06f"
+      },
+      "M4_GIS_Audit/study_area_2026-12-10/operational_study_area.geojson": {
+        "bytes": 46781,
+        "sha256": "0be417ffd4c84797609a7562d95f292cf0c9e69564ac792650a44c340169ea71"
+      }
+    },
+    "m6_git": {
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2026.csv": {
+        "bytes": 42605,
+        "sha256": "b3a2494530fbc227c30a29d89e5b84d60b07b2fece9ffdb6f55e157e72d98ed0"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2026.json": {
+        "bytes": 2803,
+        "sha256": "53d082e2dac0245f6a789cead4a68cfad5e5837a5dc4aa01f4e112f6668588df"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2027.csv": {
+        "bytes": 42595,
+        "sha256": "313363df325e8f3fbcda73f7358754df12b8a5cd68cc7bd74cd11bc4f4c74914"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2027.json": {
+        "bytes": 2803,
+        "sha256": "c73607541cf5d09044a5f56973c2bac4b52336a5301a4d1be780aa464081954e"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2028.csv": {
+        "bytes": 42609,
+        "sha256": "7c6254b6db29ab50d262436ae06877d479e5c2efc275c900424bb2397da4b366"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2028.json": {
+        "bytes": 2803,
+        "sha256": "29248b0a9d9bd662c5cc2e6c4da5f475ecb4ce5d169080146c4bb2c54297d5fb"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2029.csv": {
+        "bytes": 42612,
+        "sha256": "e902d7cb0ab603658ce86f818649bc9b3f9d9d0ba49e1347b7eca2ef4d525bc5"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2029.json": {
+        "bytes": 2803,
+        "sha256": "7102d3f1f08570b7c73f8f948f5680a5ab4acaa934ebcd13d8258650bb650dfb"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2030.csv": {
+        "bytes": 42597,
+        "sha256": "a1bb7a813b3232bb7e18a83dd773336d92a490dbc0885698b60b4101c1364170"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/demand_increase_2030.json": {
+        "bytes": 2803,
+        "sha256": "b56ee7b9badf9be5e72bfbdc56a4e9fa9a4e69829c22fcd8e8e5bc8df24073a1"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2026.csv": {
+        "bytes": 42839,
+        "sha256": "cf99750146b3ea5177f8706871204abb62f8ee279d40929c34d2375ee48f9604"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2026.json": {
+        "bytes": 2821,
+        "sha256": "70f36e282ad59cf7a9219589067b7125c80baf2b2240eae0184f11a28dcb83da"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2027.csv": {
+        "bytes": 42831,
+        "sha256": "37fa37b33d2e548f3ba08ee29781157ff3a91ec430300a5fca59e2c83aa1098a"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2027.json": {
+        "bytes": 2821,
+        "sha256": "4853733a56c1787d8dc99497bc769da9ae4144e542a42706bd2997d83371a769"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2028.csv": {
+        "bytes": 42841,
+        "sha256": "476f48198b99f392fdcc9f6455c28ab0623df459d288961076ebe72bc35bf4e7"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2028.json": {
+        "bytes": 2821,
+        "sha256": "da7e6b9c91fb5c64fa5b5bfb2d99ac7f0e5ef54ed926f06d61ef3ea1f92ec24d"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2029.csv": {
+        "bytes": 42843,
+        "sha256": "d8f7e42f75542df00222bd308f7f04f0508b027c126b55899b7f224c611d1b73"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2029.json": {
+        "bytes": 2821,
+        "sha256": "bfe5786213facab357b097ddaad302d03a26d8ab63c13e24beb8585e2c921cba"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2030.csv": {
+        "bytes": 42830,
+        "sha256": "69ee80a5b71b35af692774f7e4d1d9f1bd38598a0040cf9375f186c85e438e4e"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/financial_availability_2030.json": {
+        "bytes": 2821,
+        "sha256": "1e9f87766652f0222667d3d6441de3bbd25c15f52e35aa5eea38c2620c53337c"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2026.csv": {
+        "bytes": 31697,
+        "sha256": "561e0e3b936aa964f06cf9164afcf911e4797c58a137f562f3cab0ef9da6fca1"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2026.json": {
+        "bytes": 2816,
+        "sha256": "e869465409a1b4eba58a4fac9e8b60278236432172ae473c00fa4611b004453d"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2027.csv": {
+        "bytes": 31691,
+        "sha256": "3a7a6ba26ebeb1a9c0bc2e0e8f0a395cb88f1b430544590b5b5ed2e02d963308"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2027.json": {
+        "bytes": 2816,
+        "sha256": "b79dfb5595e41fa9fe030904b39ef2711feb3d4ca528d24e8bfb8d12f7beba88"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2028.csv": {
+        "bytes": 31699,
+        "sha256": "b2b80a5978a2e38b2f0005552adc1b57568851607b5ebe230cb70121a7cc6173"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2028.json": {
+        "bytes": 2816,
+        "sha256": "e977f1f50127972021cece466c3ce09b8c6c2fa1e37f565c94e3362e01d485ca"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2029.csv": {
+        "bytes": 31699,
+        "sha256": "51481acd78bd5f02ed797b5c5bdc820134af58c9786cef393d4d4d3857b0e2f3"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2029.json": {
+        "bytes": 2816,
+        "sha256": "a137688e60435b53e74f3e39605ed26b0b7be876cfe9c02b6c7f182171f31ec5"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2030.csv": {
+        "bytes": 31691,
+        "sha256": "103934e55853fac7f2e68b64e3ff49d80f63e6bd63571dc513412a6d6321b1f5"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/production_constraint_2030.json": {
+        "bytes": 2816,
+        "sha256": "1a76d7d0e9dd719271343818b479ea715b5efef8c5ff921f0e9efec010186621"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2026.csv": {
+        "bytes": 34331,
+        "sha256": "02c8cf6ec2bcd178f36358062bb812babe864212e451e011741f79d703c9ab74"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2026.json": {
+        "bytes": 3200,
+        "sha256": "227138853b3f59bb46a5d4713e66858ef98386bd8218058f8935c3a266e5c3e7"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2027.csv": {
+        "bytes": 34316,
+        "sha256": "4165193dba68bf384ad5a85ff4d58e6a1c1a98dbc50410eb5d9eeabccbbdca72"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2027.json": {
+        "bytes": 3200,
+        "sha256": "1787d5206d042ad1d896b88cf523b3e446d97e82b61ba37dded6fbc8e4c5c441"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2028.csv": {
+        "bytes": 34332,
+        "sha256": "cfa5f7a9d0b0e039d26e525824f2e09fffbf50b1628a7b437f959ea7c6479eee"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2028.json": {
+        "bytes": 3200,
+        "sha256": "43ac88d229ccf91fd2c7bc4b9d9fa5cb43c7d7d3f011bd186e3cf136a20fdf1f"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2029.csv": {
+        "bytes": 34335,
+        "sha256": "5e40b32b452733b85d28cce91387ca3230250d5503e87a07c670b7b2b0dd2024"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2029.json": {
+        "bytes": 3200,
+        "sha256": "69bd0d4f70de071bd7a00c2bd0eec431bc5506d91031404eced9a076e91d5b7f"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2030.csv": {
+        "bytes": 34321,
+        "sha256": "4b08cb363a2035e46b3324fd9c83d3b7ebebca7e975e4018d815619f42ec14ee"
+      },
+      "data/processed/m6/default_scale_five_seed/checkpoints/wage_tax_sensitivity_2030.json": {
+        "bytes": 3200,
+        "sha256": "024a579403028c016a3289487a2704446128749dd15a450dc15181a57020445b"
+      },
+      "data/processed/m6/default_scale_five_seed/demand_increase_monthly.csv": {
+        "bytes": 209462,
+        "sha256": "747dcfd051377d419a1b5349bd2d5a144a224aceebbc0e9aac8d907592cbab81"
+      },
+      "data/processed/m6/default_scale_five_seed/financial_availability_monthly.csv": {
+        "bytes": 210628,
+        "sha256": "2466498e8cbcb94fd9fafb72bf362cb1c9a4844442ce9798b6b28a833a4f117f"
+      },
+      "data/processed/m6/default_scale_five_seed/m6_descriptive_summary.csv": {
+        "bytes": 5365,
+        "sha256": "8ecdf1ff1189e8cbc419cfb9745ed094a4bbd2cb3a31d4ccf04b16d1ccbb86d0"
+      },
+      "data/processed/m6/default_scale_five_seed/m6_manifest.json": {
+        "bytes": 65399,
+        "sha256": "32b5ff48e10a1d71d07b059d1105a2677ef8d89f7d3174d6becb3078daed3c82"
+      },
+      "data/processed/m6/default_scale_five_seed/m6_monthly_paired_differences.csv": {
+        "bytes": 554790,
+        "sha256": "58a95fc34ffffbb8264ac565000a0a1e60286a91c26c1a4fcf6cd36b5aa70ac9"
+      },
+      "data/processed/m6/default_scale_five_seed/m6_per_seed_paired_differences.csv": {
+        "bytes": 27760,
+        "sha256": "351108b485be259f27621618186e1bf2fef63c62689cf6ac6a69d1b8a0c243ad"
+      },
+      "data/processed/m6/default_scale_five_seed/m6_report.md": {
+        "bytes": 2343,
+        "sha256": "d915f520d30b2aab52c3a0938c614ce5e74f58073dffad34ebddead2d9055828"
+      },
+      "data/processed/m6/default_scale_five_seed/production_constraint_monthly.csv": {
+        "bytes": 154921,
+        "sha256": "4d42176e644dfaa34eda2b588d5524fb3084408b8b549c2e5218ce028c205e42"
+      },
+      "data/processed/m6/default_scale_five_seed/wage_tax_sensitivity_monthly.csv": {
+        "bytes": 168079,
+        "sha256": "3ce6bc75a815b354dce813b177712c2622cbcbca13580210bf76f5b2dc6af295"
+      }
+    }
+  }
+}

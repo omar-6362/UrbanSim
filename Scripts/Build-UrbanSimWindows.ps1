@@ -16,7 +16,8 @@ $demoFiles = @(
     "$m6\demand_increase_monthly.csv", "$m6\production_constraint_monthly.csv",
     "$m6\financial_availability_monthly.csv", "$m6\wage_tax_sensitivity_monthly.csv",
     'docs\M7.5_DESKTOP_GUIDE.md', 'docs\M4_GEOGRAPHY.md',
-    'docs\M7.1_SETUP.md', 'docs\M7.4_SIMULATION_DASHBOARD.md'
+    'docs\M7.1_SETUP.md', 'docs\M7.4_SIMULATION_DASHBOARD.md',
+    'docs\REPRODUCIBILITY.md', 'data\distribution-v1.json'
 )
 if ($IncludeLocalGis) {
     $demoFiles += @(
@@ -31,7 +32,7 @@ if ($IncludeLocalGis) {
 }
 foreach ($file in $demoFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) {
-        throw "Required demonstration file missing: $file"
+        throw "Required demonstration file missing: $file. See docs/REPRODUCIBILITY.md."
     }
 }
 

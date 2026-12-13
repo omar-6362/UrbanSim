@@ -30,7 +30,7 @@ The generated report and manifest are the detailed result authorities. Their obs
 
 The final aggregate has 480 arm-month records; every record passed Ledger and inventory reconciliation, with zero failed or rejected events. The monthly paired-difference file has 6,480 records and no duplicate aggregate keys. The per-seed metric file has 400 records. The full test suite result recorded for this run is **192 passed in 108.11 seconds**.
 
-See [M6 evaluation](M6_EVALUATION.md) for the per-seed descriptive ranges and interpretation. Machine-readable results live under `data/processed/m6/default_scale_five_seed/`; generated outputs and checkpoints are not included in the M6 source commit.
+See [M6 evaluation](M6_EVALUATION.md) for the per-seed descriptive ranges and interpretation. The original outputs and checkpoints under `data/processed/m6/default_scale_five_seed/` are part of the reproducible distribution. [Data setup and verification](REPRODUCIBILITY.md)
 
 ## Interpretation limits
 

@@ -1,0 +1,6 @@
+# Keep the original data hashes stable across checkout platforms.
+GIS_Source_Inputs/South_Study_Area/*.gpkg -text
+M4_GIS_Audit/spatial_integration_2026-12-10/*.graphml -text
+M4_GIS_Audit/spatial_integration_2026-12-10/ward_spatial_indicators.csv -text
+M4_GIS_Audit/study_area_2026-12-10/operational_study_area.geojson -text
+data/processed/m6/default_scale_five_seed/** -text

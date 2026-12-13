@@ -1,0 +1,106 @@
+{
+  "baseline_settings": {
+    "economy": {
+      "adaptive_behavior_enabled": false,
+      "dynamic_price_config": null,
+      "firm_count": 10,
+      "hours_per_month": 160,
+      "household_size": 4,
+      "initial_firm_cash_paise": 100000000,
+      "initial_individual_cash_paise": 500000,
+      "labour_hours_per_unit": 20,
+      "maximum_wage_paise": 250000,
+      "minimum_wage_paise": 150000,
+      "monthly_household_contribution_paise": 0,
+      "months": 12,
+      "population": 100,
+      "positions_per_firm": 5,
+      "preference_units_max": 5,
+      "preference_units_min": 1,
+      "product_price_paise": 25000,
+      "production_capacity_per_firm": 40,
+      "productivity_levels_permille": [
+        900,
+        1000,
+        1100
+      ],
+      "productivity_score_weight": 1,
+      "seed": 2027,
+      "skill_categories": [
+        "general",
+        "service",
+        "technical"
+      ],
+      "skill_preference_weight": 100,
+      "start_month": "2026-01-01 00:00:00+00:00",
+      "wage_offer_paise": 200000
+    },
+    "government": {
+      "annual_budget_paise": 0,
+      "annual_debt_interest_basis_points": 0,
+      "borrowing_limit_paise": 0,
+      "monthly_principal_repayment_paise": 0,
+      "monthly_procurement_paise": 0,
+      "monthly_transfer_per_household_paise": 0,
+      "procurement_firm_ids": [],
+      "wage_tax_rate_basis_points": 0
+    },
+    "shocks": []
+  },
+  "csv": "wage_tax_sensitivity_2027.csv",
+  "csv_sha256": "4165193dba68bf384ad5a85ff4d58e6a1c1a98dbc50410eb5d9eeabccbbdca72",
+  "experiment_id": "wage_tax_sensitivity",
+  "initial_conditions_matched": true,
+  "intervention_settings": {
+    "economy": {
+      "adaptive_behavior_enabled": false,
+      "dynamic_price_config": null,
+      "firm_count": 10,
+      "hours_per_month": 160,
+      "household_size": 4,
+      "initial_firm_cash_paise": 100000000,
+      "initial_individual_cash_paise": 500000,
+      "labour_hours_per_unit": 20,
+      "maximum_wage_paise": 250000,
+      "minimum_wage_paise": 150000,
+      "monthly_household_contribution_paise": 0,
+      "months": 12,
+      "population": 100,
+      "positions_per_firm": 5,
+      "preference_units_max": 5,
+      "preference_units_min": 1,
+      "product_price_paise": 25000,
+      "production_capacity_per_firm": 40,
+      "productivity_levels_permille": [
+        900,
+        1000,
+        1100
+      ],
+      "productivity_score_weight": 1,
+      "seed": 2027,
+      "skill_categories": [
+        "general",
+        "service",
+        "technical"
+      ],
+      "skill_preference_weight": 100,
+      "start_month": "2026-01-01 00:00:00+00:00",
+      "wage_offer_paise": 200000
+    },
+    "government": {
+      "annual_budget_paise": 0,
+      "annual_debt_interest_basis_points": 0,
+      "borrowing_limit_paise": 0,
+      "monthly_principal_repayment_paise": 0,
+      "monthly_procurement_paise": 0,
+      "monthly_transfer_per_household_paise": 0,
+      "procurement_firm_ids": [],
+      "wage_tax_rate_basis_points": 500
+    },
+    "shocks": []
+  },
+  "months": 12,
+  "rows": 24,
+  "seed": 2027,
+  "status": "complete"
+}

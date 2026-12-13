@@ -42,7 +42,7 @@ Configuration values and treatment magnitudes are synthetic assumptions. Results
 
 ## Artifacts
 
-Generated outputs are under `data/processed/m6/default_scale_five_seed/`: four scenario CSVs, monthly and per-seed paired-difference CSVs, descriptive summary, manifest, report, and checkpoints. Generated results and checkpoints are excluded from the dedicated source and documentation commit.
+The original outputs under `data/processed/m6/default_scale_five_seed/` include four scenario CSVs, monthly and per-seed paired-difference CSVs, descriptive summary, manifest, report, and 20 checkpoint pairs. The distribution includes the entire folder with per-file SHA-256 hashes. Use a separate output directory for new experiments. [Reproducibility and rerun instructions](REPRODUCIBILITY.md)
 
 <!-- Superseded compact-scale evaluation follows as source history. The final result above is authoritative.
 

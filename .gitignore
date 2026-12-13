@@ -1,6 +1,7 @@
-
+﻿
 # Python environments
 .venv/
+/.venv.backup-*/
 venv/
 env/
 
@@ -34,3 +35,48 @@ data/synthetic/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/synthetic/.gitkeep
+
+# Original M6 validation data. Use a separate output directory for new runs.
+!/data/processed/m6/
+/data/processed/m6/*
+!/data/processed/m6/default_scale_five_seed/
+/data/processed/m6/default_scale_five_seed/*
+!/data/processed/m6/default_scale_five_seed/*_monthly.csv
+!/data/processed/m6/default_scale_five_seed/m6_*.csv
+!/data/processed/m6/default_scale_five_seed/m6_manifest.json
+!/data/processed/m6/default_scale_five_seed/m6_report.md
+!/data/processed/m6/default_scale_five_seed/checkpoints/
+/data/processed/m6/default_scale_five_seed/checkpoints/*
+!/data/processed/m6/default_scale_five_seed/checkpoints/*.csv
+!/data/processed/m6/default_scale_five_seed/checkpoints/*.json
+
+# Only the seven original M4 runtime inputs belong in Git.
+/GIS_Source_Inputs/*
+!/GIS_Source_Inputs/South_Study_Area/
+/GIS_Source_Inputs/South_Study_Area/*
+!/GIS_Source_Inputs/South_Study_Area/google_open_buildings.gpkg
+!/GIS_Source_Inputs/South_Study_Area/osm_landuse.gpkg
+!/GIS_Source_Inputs/South_Study_Area/osm_roads.gpkg
+/M4_GIS_Audit/*
+!/M4_GIS_Audit/study_area_2026-12-10/
+/M4_GIS_Audit/study_area_2026-12-10/*
+!/M4_GIS_Audit/study_area_2026-12-10/operational_study_area.geojson
+!/M4_GIS_Audit/spatial_integration_2026-12-10/
+/M4_GIS_Audit/spatial_integration_2026-12-10/*
+!/M4_GIS_Audit/spatial_integration_2026-12-10/road_topology.graphml
+!/M4_GIS_Audit/spatial_integration_2026-12-10/road_routing.graphml
+!/M4_GIS_Audit/spatial_integration_2026-12-10/ward_spatial_indicators.csv
+
+# Local handoff, machine-specific configuration, and presentation export
+/CODEX_HANDOVER.md
+/Scripts/Set-UrbanSimEnvironment.ps1
+/Scripts/verify_storage_paths.py
+/pip.ini
+/UrbanSim_Presentation_Material.zip
+/urbansim-m4-permissioned-*.zip
+/build/
+/dist/
+
+# Project-local temporary and package cache data
+/Temp/
+/Caches/

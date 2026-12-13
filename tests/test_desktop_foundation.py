@@ -154,16 +154,24 @@ def _run_javascript(window, source: str, timeout_ms: int = 5000):
 
 
 def _wait_for_map(window, timeout_seconds: float = 60.0):
-    """Wait for MapLibre's first idle frame without sleeping the GUI thread."""
-    deadline = time.monotonic() + timeout_seconds
+    """Let Qt dispatch map worker and WebEngine signals until the page is ready."""
     page = window.map_widget.web_view.page()
-    while time.monotonic() < deadline:
-        QApplication.processEvents()
-        if page.title().startswith("UrbanSim map ready"):
-            return
-        if "error" in page.title().lower():
-            break
-        QTest.qWait(50)
+    loop = QEventLoop()
+
+    def finished(title):
+        return title.startswith("UrbanSim map ready") or "error" in title.lower()
+
+    def stop_on_result(title):
+        if finished(title):
+            loop.quit()
+
+    if not finished(page.title()):
+        page.titleChanged.connect(stop_on_result)
+        QTimer.singleShot(round(timeout_seconds * 1000), loop.quit)
+        loop.exec()
+        page.titleChanged.disconnect(stop_on_result)
+    if page.title().startswith("UrbanSim map ready"):
+        return
     raise AssertionError(
         f"MapLibre did not become ready: title={page.title()!r}, url={page.url().toString()!r}, "
         f"loading={window.map_widget._loading_label.text()!r}, "
