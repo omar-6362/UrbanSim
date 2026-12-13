@@ -109,7 +109,7 @@ def test_worker_steps_pauses_resumes_resets_and_repeats_seeded_month():
 
     try:
         worker.initialize_requested.emit(config, None)
-        observer.wait_for(lambda: observer.initialized == 1)
+        observer.wait_for(lambda: observer.initialized == 1 and observer.status == "ready")
         assert observer.status == "ready"
 
         worker.step_requested.emit()

@@ -323,10 +323,7 @@ class EconomicEventTransaction(Generic[State]):
                 return self.execute(prepared, validate=validate)
 
     def _post_transaction(self, transaction: JournalTransaction) -> None:
-        existing = next(
-            (item for item in self._ledger.transactions if item.transaction_id == transaction.transaction_id),
-            None,
-        )
+        existing = self._ledger.get_transaction(transaction.transaction_id)
         if existing is None:
             self._ledger.stage(transaction)
         elif replace(existing, status=TransactionStatus.PENDING) != transaction:
@@ -338,11 +335,8 @@ class EconomicEventTransaction(Generic[State]):
     def _is_posted(self, transaction: JournalTransaction | None) -> bool:
         if transaction is None:
             return False
-        return any(
-            item.transaction_id == transaction.transaction_id
-            and item.status is TransactionStatus.POSTED
-            for item in self._ledger.transactions
-        )
+        existing = self._ledger.get_transaction(transaction.transaction_id)
+        return existing is not None and existing.status is TransactionStatus.POSTED
 
 
 def prepare_economic_event(

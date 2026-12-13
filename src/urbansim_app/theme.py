@@ -101,7 +101,10 @@ def stylesheet(theme: ThemeName) -> str:
         QTabBar::tab:selected {{ color: {colors['accent']}; border-bottom: 2px solid {colors['accent']}; }}
         QComboBox, QSpinBox, QDoubleSpinBox {{ background-color: {colors['panel_raised']}; border: 1px solid {colors['line']}; border-radius: 5px; padding: 5px; }}
         QCheckBox {{ spacing: 7px; }}
-        QScrollArea#InspectorScroll {{ background: transparent; border: 0; }}
+        QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPushButton:focus, QToolButton:focus {{
+            border: 1px solid {colors['accent']};
+        }}
+        QScrollArea#InspectorScroll, QScrollArea#PanelScroll {{ background: transparent; border: 0; }}
         QFrame#InspectorAttributeRow {{ background: transparent; border-bottom: 1px solid {colors['line']}; }}
         QLabel#InspectorSection {{ color: {colors['accent']}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; margin-top: 9px; }}
         QLabel#InspectorAttributeKey {{ color: {colors['muted']}; font-size: 8pt; }}
@@ -163,7 +166,7 @@ def stylesheet(theme: ThemeName) -> str:
             background-color: {colors['panel']};
             border-color: {colors['line']};
         }}
-        QToolButton#CollapseButton {{
+        QToolButton#SidebarArrow {{
             min-width: 26px;
             max-width: 26px;
             min-height: 26px;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -11,7 +12,7 @@ from urbansim_app.data_paths import DATA_ROOT
 
 PROJECT_ROOT = DATA_ROOT
 MAP_DATA_DIR = PROJECT_ROOT / "data" / "processed" / "m7.2_map"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 EXPECTED_FEATURES = {"wards": 8, "roads": 1906, "landuse": 349, "buildings": 26615}
 DISPLAY_FIELDS = {
     "wards": ("spatial_id", "ward_id", "ward_name"),
@@ -19,6 +20,19 @@ DISPLAY_FIELDS = {
     "landuse": ("spatial_id", "osm_id", "osm_type", "name", "landuse", "natural", "leisure"),
     "buildings": ("spatial_id", "source_row", "area_in_meters", "confidence"),
 }
+
+
+def schematic_height_metres(spatial_id: str) -> int:
+    """Assign a display height using a fixed seed and the footprint's stable ID."""
+    digest = hashlib.sha256(f"urbansim-building-height-v1:{spatial_id}".encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:4], "big") % 100
+    if bucket < 80:
+        minimum, maximum = 3, 12
+    elif bucket < 97:
+        minimum, maximum = 13, 24
+    else:
+        minimum, maximum = 25, 36
+    return minimum + int.from_bytes(digest[4:8], "big") % (maximum - minimum + 1)
 
 
 def _source_fingerprint() -> list[dict[str, int | str]]:
@@ -97,6 +111,8 @@ def ensure_display_data(spatial_data: Any | None = None) -> dict[str, Any]:
             raise ValueError(f"M4 {layer} layer needs stable, unique spatial IDs")
 
         display = frame[[*DISPLAY_FIELDS[layer], "geometry"]].copy()
+        if layer == "buildings":
+            display["schematic_height_m"] = display["spatial_id"].map(schematic_height_metres)
         display = display.set_index("spatial_id", drop=False)
         geojson = display.to_json(drop_id=False, to_wgs84=True).encode("utf-8")
         final_path = MAP_DATA_DIR / f"{layer}.geojson"
@@ -127,7 +143,7 @@ def ensure_display_data(spatial_data: Any | None = None) -> dict[str, Any]:
         "file_sizes_bytes": file_sizes,
         "bounds_wgs84": bounds,
         "ward_label_points": label_points,
-        "building_visualization": "flat footprints; no height attributes are available",
+        "building_visualization": "flat by default; optional schematic heights are generated for display",
         "build_seconds": round(time.perf_counter() - started, 3),
     }
     manifest_path = MAP_DATA_DIR / "manifest.json"

@@ -74,9 +74,11 @@ def plan_sales(state: EconomyState) -> tuple[SalePlan, ...]:
         for firm_id in state.firms
     }
     plans: list[SalePlan] = []
+    firms = iter(sorted(remaining, key=lambda identifier: identifier.int))
+    firm_id = next(firms, None)
     for person_id in sorted(allocated, key=lambda identifier: identifier.int):
         units_left = allocated[person_id]
-        for firm_id in sorted(remaining, key=lambda identifier: identifier.int):
+        while units_left and firm_id is not None:
             units = min(units_left, remaining[firm_id])
             if units:
                 plans.append(SalePlan(
@@ -85,8 +87,8 @@ def plan_sales(state: EconomyState) -> tuple[SalePlan, ...]:
                 ))
                 remaining[firm_id] -= units
                 units_left -= units
-            if units_left == 0:
-                break
+            if remaining[firm_id] == 0:
+                firm_id = next(firms, None)
         if units_left:
             raise AssertionError("market allocation exceeds available firm inventory")
     return tuple(plans)

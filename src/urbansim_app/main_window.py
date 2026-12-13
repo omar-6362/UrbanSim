@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import Qt, QStandardPaths, QThread
+from PySide6.QtCore import Qt, QStandardPaths, QThread, QTimer
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from urbansim_app.dashboard_views import ConfigurationPanel, EconomicDashboard, ExperimentDashboard
+from urbansim_app.dashboard_views import ConfigurationPanel, EconomicDashboard, ExperimentDashboard, InfrastructurePanel
 from urbansim_app.exports import json_text, simulation_export, write_new_export
 from urbansim_app.map_widget import MapWorkspace
 from urbansim_app.simulation_worker import MonthlySnapshot, SimulationWorker
@@ -51,8 +52,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setObjectName("UrbanSimMainWindow")
         self.setWindowTitle("UrbanSim")
-        self.resize(1600, 960)
-        self.setMinimumSize(1040, 680)
+        self.setMinimumSize(960, 600)
         self._theme: ThemeName = "dark"
         self._navigation_buttons: dict[str, QPushButton] = {}
         self._selected_feature: dict | None = None
@@ -60,10 +60,13 @@ class MainWindow(QMainWindow):
         self._simulation_config = None
         self._government_config = None
         self._simulation_status = "uninitialized"
+        self._shutting_down = False
 
         self._build_sidebar_actions()
         self._build_menus()
         self._build_layout()
+        available = self.screen().availableGeometry()
+        self.resize(min(1440, available.width() - 32), min(860, available.height() - 48))
         self._build_simulation_worker()
         self._clear_feature_details()
         self.statusBar().showMessage("Offline Bengaluru South map · simulation not initialized")
@@ -132,37 +135,43 @@ class MainWindow(QMainWindow):
         self.workspace_splitter.setStretchFactor(0, 0)
         self.workspace_splitter.setStretchFactor(1, 1)
         self.workspace_splitter.setStretchFactor(2, 0)
-        self.workspace_splitter.setSizes([270, 960, 310])
+        self.workspace_splitter.setSizes([240, 924, 268])
 
         self.timeline = self._build_timeline()
         self.content_splitter.addWidget(self.workspace_splitter)
         self.content_splitter.addWidget(self.timeline)
         self.content_splitter.setStretchFactor(0, 1)
         self.content_splitter.setStretchFactor(1, 0)
-        self.content_splitter.setSizes([790, 150])
+        self.content_splitter.setSizes([720, 136])
         self.setCentralWidget(self.content_splitter)
+
+    def _sidebar_button(self, action: QAction, arrow: Qt.ArrowType, label: str) -> QToolButton:
+        button = QToolButton()
+        button.setObjectName("SidebarArrow")
+        button.setArrowType(arrow)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        button.clicked.connect(action.trigger)
+        return button
 
     def _build_left_sidebar(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("Sidebar")
-        panel.setMinimumWidth(220)
+        panel.setMinimumWidth(238)
         panel.setMaximumWidth(390)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setContentsMargins(12, 14, 12, 14)
         layout.setSpacing(9)
 
         heading = QHBoxLayout()
         title = QLabel("NAVIGATION")
         title.setObjectName("Kicker")
-        collapse = QToolButton()
-        collapse.setObjectName("CollapseButton")
-        collapse.setDefaultAction(self.toggle_left_action)
-        collapse.setText("‹")
-        collapse.setToolTip("Collapse navigation sidebar")
-        collapse.setAccessibleName("Collapse navigation sidebar")
+        self.collapse_left_button = self._sidebar_button(
+            self.toggle_left_action, Qt.ArrowType.LeftArrow, "Collapse navigation sidebar",
+        )
         heading.addWidget(title)
         heading.addStretch(1)
-        heading.addWidget(collapse)
+        heading.addWidget(self.collapse_left_button)
         layout.addLayout(heading)
 
         brand = QLabel("UrbanSim")
@@ -178,6 +187,14 @@ class MainWindow(QMainWindow):
         separator.setObjectName("SidebarRule")
         layout.addWidget(separator)
 
+        scroll = QScrollArea()
+        scroll.setObjectName("PanelScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        navigation = QWidget()
+        navigation_layout = QVBoxLayout(navigation)
+        navigation_layout.setContentsMargins(0, 0, 0, 0)
+        navigation_layout.setSpacing(6)
         self.navigation_group = QButtonGroup(panel)
         self.navigation_group.setExclusive(True)
         for index, item in enumerate(NAVIGATION_ITEMS):
@@ -188,26 +205,34 @@ class MainWindow(QMainWindow):
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda checked=False, name=item: self._select_navigation(name))
             self.navigation_group.addButton(button, index)
-            layout.addWidget(button)
+            navigation_layout.addWidget(button)
             self._navigation_buttons[item] = button
         self._navigation_buttons["Overview"].setChecked(True)
 
-        layout.addStretch(1)
+        navigation_layout.addStretch(1)
+        scroll.setWidget(navigation)
+        layout.addWidget(scroll, 1)
         return panel
 
     def _build_workspace(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("Workspace")
-        panel.setMinimumWidth(420)
+        panel.setMinimumWidth(470)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(20, 16, 20, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
 
         top_bar = QHBoxLayout()
+        self.expand_left_button = self._sidebar_button(
+            self.toggle_left_action, Qt.ArrowType.RightArrow, "Expand navigation sidebar",
+        )
+        self.expand_left_button.hide()
+        top_bar.addWidget(self.expand_left_button)
         self.section_label = QLabel("OVERVIEW")
         self.section_label.setObjectName("Kicker")
         self.workspace_title = QLabel("Geographical workspace")
         self.workspace_title.setObjectName("PanelTitle")
+        self.workspace_title.setWordWrap(True)
         title_stack = QVBoxLayout()
         title_stack.setSpacing(3)
         title_stack.addWidget(self.section_label)
@@ -224,6 +249,11 @@ class MainWindow(QMainWindow):
         self.map_status = QLabel("OFFLINE MAP · M4 PILOT")
         self.map_status.setObjectName("StatusPill")
         top_bar.addWidget(self.map_status)
+        self.expand_right_button = self._sidebar_button(
+            self.toggle_right_action, Qt.ArrowType.LeftArrow, "Expand inspector sidebar",
+        )
+        self.expand_right_button.hide()
+        top_bar.addWidget(self.expand_right_button)
         layout.addLayout(top_bar)
 
         self.map_widget = MapWorkspace(self)
@@ -235,6 +265,12 @@ class MainWindow(QMainWindow):
         self.workspace_stack = QStackedWidget()
         self.workspace_stack.setObjectName("WorkspacePages")
         self.workspace_stack.addWidget(self.map_widget)
+        self.infrastructure = InfrastructurePanel()
+        self.map_widget.infrastructure_ready.connect(self.infrastructure.show_coverage)
+        self.map_widget.infrastructure_failed.connect(self.infrastructure.show_error)
+        if self.map_widget.web_view is None:
+            self.infrastructure.show_error("Install the desktop map dependencies.")
+        self.workspace_stack.addWidget(self.infrastructure)
         self.dashboard = EconomicDashboard()
         self.workspace_stack.addWidget(self.dashboard)
         self.experiment_dashboard = ExperimentDashboard()
@@ -250,7 +286,7 @@ class MainWindow(QMainWindow):
     def _build_right_sidebar(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("Sidebar")
-        panel.setMinimumWidth(240)
+        panel.setMinimumWidth(230)
         panel.setMaximumWidth(420)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -261,13 +297,10 @@ class MainWindow(QMainWindow):
         title.setObjectName("Kicker")
         heading.addWidget(title)
         heading.addStretch(1)
-        collapse = QToolButton()
-        collapse.setObjectName("CollapseButton")
-        collapse.setDefaultAction(self.toggle_right_action)
-        collapse.setText("›")
-        collapse.setToolTip("Collapse inspector sidebar")
-        collapse.setAccessibleName("Collapse inspector sidebar")
-        heading.addWidget(collapse)
+        self.collapse_right_button = self._sidebar_button(
+            self.toggle_right_action, Qt.ArrowType.RightArrow, "Collapse inspector sidebar",
+        )
+        heading.addWidget(self.collapse_right_button)
         layout.addLayout(heading)
 
         scroll = QScrollArea()
@@ -286,6 +319,7 @@ class MainWindow(QMainWindow):
         self.inspector_title = QLabel("Nothing selected")
         self.inspector_title.setObjectName("PanelTitle")
         self.inspector_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.inspector_title.setWordWrap(True)
         card_layout.addWidget(self.inspector_title)
         self.inspector_message = QLabel(
             "Click a ward, road, land-use polygon or building footprint on the map to inspect its source attributes.\n\n"
@@ -332,7 +366,7 @@ class MainWindow(QMainWindow):
     def _build_timeline(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("TimelinePanel")
-        panel.setMinimumHeight(132)
+        panel.setMinimumHeight(112)
         panel.setMaximumHeight(184)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 10, 16, 12)
@@ -387,6 +421,14 @@ class MainWindow(QMainWindow):
         self._simulation_worker.moveToThread(self._simulation_thread)
         self._simulation_thread.finished.connect(self._simulation_worker.deleteLater)
         self._simulation_worker.status_changed.connect(self._update_simulation_status)
+        self._simulation_worker.initialization_phase.connect(self._set_initialization_phase)
+        self._simulation_worker.execution_phase.connect(self._set_execution_phase)
+        self._initialization_clock = QTimer(self, interval=250)
+        self._initialization_clock.timeout.connect(self._refresh_initialization_label)
+        self._execution_clock = QTimer(self, interval=250)
+        self._execution_clock.timeout.connect(self._refresh_execution_label)
+        self._shutdown_clock = QTimer(self, interval=50)
+        self._shutdown_clock.timeout.connect(self._check_shutdown)
         self._simulation_worker.initialized.connect(self._simulation_initialized)
         self._simulation_worker.month_completed.connect(self._month_completed)
         self._simulation_worker.completed.connect(self._simulation_completed)
@@ -394,26 +436,50 @@ class MainWindow(QMainWindow):
         self._simulation_thread.start()
 
     def _initialize_simulation(self, config, government_config) -> None:
-        if self._simulation_status == "running":
+        if self._shutting_down or self._simulation_status in {"running", "initializing", "pausing", "paused", "cancelling"}:
             return
-        self.configuration_panel.initialize_button.setEnabled(False)
+        self._simulation_worker.clear_initialization_cancel()
+        self._update_simulation_status("initializing", 0, config.months)
         self._simulation_worker.initialize_requested.emit(config, government_config)
 
     def _start_or_resume_simulation(self) -> None:
-        self._simulation_worker.start_requested.emit()
+        if not self._shutting_down and self._simulation_status in {"ready", "paused"}:
+            self.play_button.setEnabled(False)
+            self.step_button.setEnabled(False)
+            if not self._simulation_worker.continue_in_month():
+                self._simulation_worker.start_requested.emit()
 
     def _pause_simulation(self) -> None:
-        self._simulation_worker.pause_requested.emit()
+        if not self._shutting_down and self._simulation_status == "running":
+            self._update_simulation_status("pausing", self.progress.value(), self.progress.maximum())
+            self._simulation_worker.pause_requested.emit()
 
     def _step_simulation(self) -> None:
-        self._simulation_worker.step_requested.emit()
+        if not self._shutting_down and self._simulation_status in {"ready", "paused"}:
+            self.play_button.setEnabled(False)
+            self.step_button.setEnabled(False)
+            if not self._simulation_worker.continue_in_month(single_month=True):
+                self._simulation_worker.step_requested.emit()
 
     def _reset_simulation(self) -> None:
-        if self._simulation_status == "running":
+        if self._shutting_down or self._simulation_status == "cancelling":
             return
+        if self._simulation_status == "initializing":
+            self._simulation_worker.request_initialization_cancel()
+            self.reset_button.setEnabled(False)
+            self._set_initialization_phase("Cancelling")
+            return
+        if self._simulation_status in {"running", "pausing", "paused"}:
+            self._simulation_worker.request_run_cancel()
+            self._update_simulation_status("cancelling", self.progress.value(), self.progress.maximum())
+            self._simulation_worker.cancel_requested.emit()
+            return
+        self._simulation_worker.clear_initialization_cancel()
         self._simulation_worker.reset_requested.emit()
 
     def _simulation_initialized(self, config, government_config) -> None:
+        if self._shutting_down:
+            return
         self._simulation_config = config
         self._government_config = government_config
         self._simulation_history.clear()
@@ -428,6 +494,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Simulation initialized with the selected seed and configuration", 5000)
 
     def _month_completed(self, snapshot: MonthlySnapshot, count: int, total: int) -> None:
+        if self._shutting_down or self._simulation_status == "cancelling":
+            return
         follow_latest = self.dashboard.month_selector.currentIndex() in (-1, len(self._simulation_history) - 1)
         self._simulation_history.append(snapshot)
         self.dashboard.set_history(self._simulation_history, follow_latest=follow_latest)
@@ -496,44 +564,131 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Export saved to {path}", 6000)
 
     def _update_simulation_status(self, state: str, count: int, total: int) -> None:
+        if self._shutting_down or (self._simulation_status == "cancelling" and state in {"running", "paused"}):
+            return
+        if self._simulation_status == "pausing" and state == "running":
+            return
         self._simulation_status = state
+        self.dashboard.set_run_status(state)
         labels = {
             "uninitialized": "Not initialized",
             "initializing": "Initializing…",
             "ready": "Ready",
             "running": "Running",
+            "pausing": "Pausing",
             "paused": "Paused",
+            "cancelling": "Cancelling",
             "completed": "Completed",
             "failed": "Failed",
+            "cancelled": "Cancelled",
         }
         self.simulation_status.setText(labels.get(state, state.title()))
-        if state == "uninitialized":
+        if state != "initializing":
+            self._initialization_clock.stop()
+        if state not in {"running", "pausing", "cancelling"}:
+            self._execution_clock.stop()
+        if state == "cancelled":
+            self.configuration_panel.clear_active_configuration()
+            if not self._simulation_history:
+                self.progress.setValue(0)
+        if state in {"uninitialized", "cancelled"}:
             self.month_label.setText("No simulation loaded")
         elif state == "initializing":
-            self.month_label.setText(f"Preparing month 0 of {total}")
+            if not self._initialization_clock.isActive():
+                self._initialization_started = monotonic()
+                self._initialization_phase = "Preparing simulation"
+                self._initialization_clock.start()
+                self._simulation_history.clear()
+                self.dashboard.clear_history()
+                self.configuration_panel.clear_active_configuration()
+                self.export_history_action.setEnabled(False)
+                self.export_month_action.setEnabled(False)
+            self._refresh_initialization_label()
         elif state in {"ready", "paused", "completed", "failed"}:
             self.month_label.setText(f"Month {count} of {total}")
         self.play_button.setEnabled(state in {"ready", "paused"})
         self.play_button.setText("Resume" if state == "paused" else "Start")
         self.pause_button.setEnabled(state == "running")
         self.step_button.setEnabled(state in {"ready", "paused"})
-        self.reset_button.setEnabled(state in {"ready", "paused", "completed", "failed"})
-        self.configuration_panel.initialize_button.setEnabled(state != "running" and state != "initializing")
-        self.progress.setEnabled(state not in {"uninitialized", "initializing"})
+        self.reset_button.setText("Cancel" if state in {"initializing", "running", "pausing", "paused"} else "Reset")
+        self.reset_button.setEnabled(state in {"ready", "paused", "completed", "failed", "cancelled"}
+                                     or state in {"running", "pausing"}
+                                     or (state == "initializing" and self._initialization_phase != "Cancelling"))
+        self.configuration_panel.initialize_button.setEnabled(
+            state not in {"running", "initializing", "pausing", "paused", "cancelling"}
+        )
+        self.progress.setEnabled(state not in {"uninitialized", "initializing", "failed", "cancelled"})
+
+    def _set_initialization_phase(self, phase: str) -> None:
+        if self._simulation_status == "initializing" and self._initialization_phase != "Cancelling":
+            self._initialization_phase = phase
+            self._refresh_initialization_label()
+
+    def _refresh_initialization_label(self) -> None:
+        elapsed = monotonic() - self._initialization_started
+        self.month_label.setText(f"{self._initialization_phase} · {elapsed:.1f} s")
 
     def _simulation_completed(self) -> None:
+        if self._shutting_down:
+            return
         self.statusBar().showMessage("Simulation completed; monthly metrics are available for inspection", 6000)
 
     def _simulation_failed(self, message: str) -> None:
+        if self._shutting_down:
+            return
         self.simulation_status.setText("Failed")
         self.simulation_status.setToolTip(message)
         self.statusBar().showMessage(f"Simulation error: {message}", 10000)
 
+    def _set_execution_phase(self, phase: str) -> None:
+        if self._shutting_down:
+            return
+        if phase == "Preparing month" or not self._execution_clock.isActive():
+            self._execution_started = monotonic()
+            self._execution_clock.start()
+        self._execution_phase = phase
+        self._refresh_execution_label()
+
+    def _refresh_execution_label(self) -> None:
+        count, total = self.progress.value(), self.progress.maximum()
+        phase = self._execution_phase
+        if self._simulation_status in {"pausing", "cancelling"}:
+            phase = f"{self.simulation_status.text()} after checkpoint · {phase}"
+        self.month_label.setText(f"Month {min(count + 1, total)} of {total} · {phase} · {monotonic() - self._execution_started:.1f} s")
+
+    def _workers_running(self) -> bool:
+        map_worker = self.map_widget._worker
+        return self._simulation_thread.isRunning() or (map_worker is not None and map_worker.isRunning())
+
+    def _check_shutdown(self) -> None:
+        if not self._workers_running():
+            self._shutdown_clock.stop()
+            self.close()
+            return
+        elapsed = monotonic() - self._shutdown_started
+        self.month_label.setText(f"Waiting for background work to stop safely · {elapsed:.1f} s")
+
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API override.
-        if hasattr(self, "_simulation_thread") and self._simulation_thread.isRunning():
-            self._simulation_thread.quit()
-            self._simulation_thread.wait()
-        super().closeEvent(event)
+        if not self._workers_running():
+            super().closeEvent(event)
+            return
+        event.ignore()
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        self._shutdown_started = monotonic()
+        self._initialization_clock.stop()
+        self._execution_clock.stop()
+        self.simulation_status.setText("Shutting down")
+        for button in (self.play_button, self.pause_button, self.step_button, self.reset_button,
+                       self.configuration_panel.initialize_button):
+            button.setEnabled(False)
+        self._simulation_worker.request_initialization_cancel()
+        self._simulation_worker.request_run_cancel()
+        self.map_widget.begin_shutdown()
+        self._simulation_thread.quit()
+        self.month_label.setText("Waiting for background work to stop safely")
+        self._shutdown_clock.start()
 
     def _select_navigation(self, name: str) -> None:
         """Update context without replacing the persistent workspace widget."""
@@ -543,7 +698,7 @@ class MainWindow(QMainWindow):
             "Economy": (self.dashboard, "Economy overview"),
             "Agents and households": (self.dashboard, "People and households"),
             "Businesses and institutions": (self.dashboard, "Firm performance"),
-            "Infrastructure": (self.map_widget, "Geographical workspace"),
+            "Infrastructure": (self.infrastructure, "Mapped infrastructure and ward coverage"),
             "Experiments": (self.experiment_dashboard, "Saved M6 experiments"),
             "Configuration": (self.configuration_panel, "Simulation setup"),
         }
@@ -552,6 +707,8 @@ class MainWindow(QMainWindow):
         self.workspace_title.setText(title)
         if page is self.map_widget:
             self.map_status.setText("OFFLINE MAP · M4 PILOT")
+        elif page is self.infrastructure:
+            self.map_status.setText("M4 SOURCE COVERAGE")
         elif page is self.experiment_dashboard:
             self.map_status.setText("SAVED M6 RESULTS")
         else:
@@ -565,7 +722,7 @@ class MainWindow(QMainWindow):
         if self._selected_feature is None:
             self.inspector_title.setText(f"{name} context")
             self.inspector_message.setText(
-                "Select a feature in Overview or Infrastructure to inspect its source and attributes."
+                "Select a feature on the Overview map to inspect its source and attributes."
             )
         self.statusBar().showMessage(f"{name} selected | map state preserved", 3000)
 
@@ -626,9 +783,11 @@ class MainWindow(QMainWindow):
 
     def _set_left_sidebar_visible(self, visible: bool) -> None:
         self.left_sidebar.setVisible(visible)
+        self.expand_left_button.setVisible(not visible)
 
     def _set_right_sidebar_visible(self, visible: bool) -> None:
         self.right_sidebar.setVisible(visible)
+        self.expand_right_button.setVisible(not visible)
 
     def set_theme(self, theme: ThemeName) -> None:
         """Switch application styling without rebuilding the window."""

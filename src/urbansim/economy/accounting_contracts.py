@@ -17,7 +17,7 @@ from urbansim.economy.model import (
     FinancialPartyType,
     OpeningBalanceRecord,
 )
-from urbansim.finance.ledger import AccountCategory, Ledger, TransactionStatus
+from urbansim.finance.ledger import AccountCategory, AccountingError, Ledger, TransactionStatus
 
 
 class FinancialContractError(ValueError):
@@ -65,7 +65,7 @@ def validate_opening_balance_records(
                 "opening balance records must cover every account in the journal"
             )
         for position in positions:
-            account = ledger.accounts.get(position.account_id)
+            account = ledger.get_account(position.account_id)
             if account is None:
                 raise FinancialContractError(f"unknown opening account {position.account_id}")
             normal_change = sum(
@@ -85,7 +85,7 @@ def _require_category(
     category: AccountCategory,
     role: str,
 ) -> None:
-    account = ledger.accounts.get(account_id)
+    account = ledger.get_account(account_id)
     if account is None:
         raise FinancialContractError(f"{role} references unknown account {account_id}")
     if account.category is not category:
@@ -119,6 +119,14 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
     """
 
     ledger.assert_invariants()
+    balances = ledger.balances_paise()
+
+    def balance_paise(account_id: UUID) -> int:
+        if account_id not in balances:
+            raise AccountingError(f"unknown account {account_id}")
+        return balances[account_id]
+
+
     posted_transactions = {
         transaction.transaction_id: transaction
         for transaction in ledger.posted_transactions
@@ -163,7 +171,7 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
                               "individual tax expense")
             liability = state.government_tax_liabilities.get(person_id)
             outstanding = 0 if liability is None else liability.outstanding_paise
-            if ledger.balance_paise(person.tax_payable_account_id) != outstanding:
+            if balance_paise(person.tax_payable_account_id) != outstanding:
                 raise FinancialContractError("individual tax payable does not reconcile to assessment records")
         if person.government_debt_asset_account_id is not None:
             _require_category(ledger, person.government_debt_asset_account_id,
@@ -203,7 +211,7 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
                           "depositor deposit asset")
         _require_category(ledger, deposit.bank_liability_account_id, AccountCategory.LIABILITY,
                           "bank deposit liability")
-        if ledger.balance_paise(deposit.depositor_asset_account_id) != ledger.balance_paise(
+        if balance_paise(deposit.depositor_asset_account_id) != balance_paise(
             deposit.bank_liability_account_id
         ):
             raise FinancialContractError("depositor asset must reconcile to its bank liability")
@@ -287,15 +295,15 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
             interest_by_firm.get(loan.firm_id, 0) + loan.accrued_interest_paise
         )
     if state.bank is not None:
-        if ledger.balance_paise(state.bank.loan_asset_account_id) != sum(principal_by_firm.values()):
+        if balance_paise(state.bank.loan_asset_account_id) != sum(principal_by_firm.values()):
             raise FinancialContractError("bank loan assets must reconcile to contract principal")
         total_interest = sum(interest_by_firm.values())
         if state.bank.interest_receivable_account_id is None:
             if total_interest:
                 raise FinancialContractError("accrued loans require bank interest accounts")
-        elif ledger.balance_paise(state.bank.interest_receivable_account_id) != total_interest:
+        elif balance_paise(state.bank.interest_receivable_account_id) != total_interest:
             raise FinancialContractError("bank interest receivable must reconcile to loan accruals")
-        elif ledger.balance_paise(state.bank.interest_income_account_id) != recognized_interest:
+        elif balance_paise(state.bank.interest_income_account_id) != recognized_interest:
             raise FinancialContractError(
                 "bank interest income must reconcile to accrued and paid loan interest"
             )
@@ -306,9 +314,9 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
             if principal or interest:
                 raise FinancialContractError("firm loans require firm liability and interest accounts")
             continue
-        if ledger.balance_paise(firm.loan_liability_account_id) != principal:
+        if balance_paise(firm.loan_liability_account_id) != principal:
             raise FinancialContractError("firm loan liabilities must reconcile to contract principal")
-        if ledger.balance_paise(firm.interest_payable_account_id) != interest:
+        if balance_paise(firm.interest_payable_account_id) != interest:
             raise FinancialContractError("firm interest payable must reconcile to accrued interest")
 
     government = state.government
@@ -342,11 +350,11 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
         outstanding = assessed - collected
         if assessed != collected + outstanding or outstanding < 0:
             raise FinancialContractError("government tax assessment roll-forward is invalid")
-        if government.tax_receivable_account_id is not None and ledger.balance_paise(
+        if government.tax_receivable_account_id is not None and balance_paise(
             government.tax_receivable_account_id
         ) != outstanding:
             raise FinancialContractError("government tax receivable does not reconcile to outstanding tax")
-        if ledger.balance_paise(government.wage_tax_income_account_id) != assessed:
+        if balance_paise(government.wage_tax_income_account_id) != assessed:
             raise FinancialContractError("government wage-tax revenue does not reconcile to assessed tax")
 
     debt_asset_by_party: dict[FinancialPartyReference, UUID] = {}
@@ -402,10 +410,10 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
             state.bank.equity_account_id,
         }:
             raise FinancialContractError("government debt assets require accounts separate from other bank accounts")
-        holder_debt_total = sum(ledger.balance_paise(account_id) for account_id in debt_asset_accounts)
-        if any(ledger.balance_paise(account_id) != principal for account_id, principal in principal_by_asset.items()):
+        holder_debt_total = sum(balance_paise(account_id) for account_id in debt_asset_accounts)
+        if any(balance_paise(account_id) != principal for account_id, principal in principal_by_asset.items()):
             raise FinancialContractError("government debt holder assets must reconcile to issued less repaid principal")
-        if (holder_debt_total != ledger.balance_paise(government.debt_liability_account_id)
+        if (holder_debt_total != balance_paise(government.debt_liability_account_id)
                 or total_outstanding_debt != holder_debt_total):
             raise FinancialContractError("government debt holder assets must reconcile to its liability")
 
@@ -458,7 +466,7 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
             if previous_actual is not None and actual.opening_debt_paise != previous_actual.closing_debt_paise:
                 raise FinancialContractError("government monthly debt opening does not match prior closing debt")
             previous_actual = actual
-        if previous_actual is not None and previous_actual.closing_debt_paise != ledger.balance_paise(
+        if previous_actual is not None and previous_actual.closing_debt_paise != balance_paise(
             government.debt_liability_account_id
         ):
             raise FinancialContractError("latest government closing debt does not reconcile to the Ledger")
@@ -471,7 +479,7 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
             (government.transfers_expense_account_id, "government-transfer", "transfer expense"),
             (government.interest_expense_account_id, "government-interest-payment", "interest expense"),
         ):
-            if ledger.balance_paise(account_id) != totals[event_type]:
+            if balance_paise(account_id) != totals[event_type]:
                 raise FinancialContractError(f"government {label} does not reconcile to Ledger postings")
         if government.cash_account_id is not None:
             opening_cash = sum(
@@ -483,31 +491,31 @@ def validate_m3_financial_contracts(state: EconomyState, ledger: Ledger) -> None
                 - totals["government-procurement"] - totals["government-transfer"]
                 - totals["government-principal-repayment"] - totals["government-interest-payment"]
             )
-            if expected_cash < 0 or ledger.balance_paise(government.cash_account_id) != expected_cash:
+            if expected_cash < 0 or balance_paise(government.cash_account_id) != expected_cash:
                 raise FinancialContractError("government cash does not reconcile to receipts and payments")
 
     if state.bank is not None:
         bank_held_debt = (
-            ledger.balance_paise(state.bank.government_debt_asset_account_id)
+            balance_paise(state.bank.government_debt_asset_account_id)
             if state.bank.government_debt_asset_account_id is not None else 0
         )
         bank_assets = (
-            ledger.balance_paise(state.bank.reserve_asset_account_id)
-            + ledger.balance_paise(state.bank.loan_asset_account_id)
+            balance_paise(state.bank.reserve_asset_account_id)
+            + balance_paise(state.bank.loan_asset_account_id)
             + bank_held_debt
-            + (ledger.balance_paise(state.bank.interest_receivable_account_id)
+            + (balance_paise(state.bank.interest_receivable_account_id)
                if state.bank.interest_receivable_account_id is not None else 0)
         )
         bank_deposit_liabilities = sum(
-            ledger.balance_paise(item.bank_liability_account_id)
+            balance_paise(item.bank_liability_account_id)
             for item in state.deposit_accounts.values()
         )
         bank_earnings = (
-            ledger.balance_paise(state.bank.interest_income_account_id)
+            balance_paise(state.bank.interest_income_account_id)
             if state.bank.interest_income_account_id is not None else 0
-        ) + (ledger.balance_paise(state.bank.government_debt_interest_income_account_id)
+        ) + (balance_paise(state.bank.government_debt_interest_income_account_id)
              if state.bank.government_debt_interest_income_account_id is not None else 0)
-        if bank_assets != bank_deposit_liabilities + ledger.balance_paise(
+        if bank_assets != bank_deposit_liabilities + balance_paise(
             state.bank.equity_account_id
         ) + bank_earnings:
             raise FinancialContractError("representative bank assets must equal liabilities plus equity")

@@ -48,6 +48,7 @@ let initialRenderMs = null;
 let buildingRenderMs = null;
 let buildingAddedAt = null;
 let buildingsAdded = false;
+let wardFeatures;
 
 function expressionColor(field, entries, fallback) {
   return ["match", ["get", field], ...entries.flatMap(([keys, value]) => [keys, value]), fallback];
@@ -58,7 +59,7 @@ function fitPadding() {
 }
 
 function addBaseLayers(data) {
-  map.addSource("wards", { type: "geojson", data: "urbansim://app/data/wards.geojson", promoteId: "spatial_id" });
+  map.addSource("wards", { type: "geojson", data: wardFeatures, promoteId: "spatial_id" });
   map.addSource("roads", { type: "geojson", data: "urbansim://app/data/roads.geojson", promoteId: "spatial_id", lineMetrics: false });
   map.addSource("landuse", { type: "geojson", data: "urbansim://app/data/landuse.geojson", promoteId: "spatial_id" });
 
@@ -76,7 +77,7 @@ function addBaseLayers(data) {
       ["in", ["get", "landuse"], ["literal", ["commercial", "retail", "industrial"]]], activeTheme === "dark" ? "#C44DAD" : "#A94A8F",
       ["==", ["get", "landuse"], "residential"], activeTheme === "dark" ? "#3489D8" : "#668FC1",
       activeTheme === "dark" ? "#B57C31" : "#A18049"],
-    "fill-opacity": 0.48,
+    "fill-opacity": 0.30,
     "fill-outline-color": activeTheme === "dark" ? "#39B6BC" : "#688B9B",
   } });
 
@@ -172,15 +173,19 @@ function updateWardLabels() {
 
 function setLayerVisible(name, visible) {
   layerState[name] = visible;
-  if (name === "buildings" && visible && !buildingsAdded) addBuildingLayer();
+  if (name === "buildings" && visible) {
+    if (!buildingsAdded) addBuildingLayer();
+    if (document.getElementById("extrusion-toggle").checked && !map.getLayer("building-extrusion")) addBuildingExtrusion();
+  }
   const ids = {
     wards: ["ward-fill", "ward-outline-halo", "ward-outline"],
     roads: ["road-glow", "road-core"],
     landuse: ["landuse-fill"],
-    buildings: ["building-fill", "building-outline"],
+    buildings: ["building-fill", "building-outline", "building-extrusion"],
   }[name];
   for (const id of ids) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+    const enabled = visible && (id !== "building-extrusion" || document.getElementById("extrusion-toggle").checked);
+    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
   }
   const selectionIds = {
     wards: ["ward-selected-fill", "ward-selected-outline"],
@@ -194,13 +199,22 @@ function setLayerVisible(name, visible) {
   updateStatus();
 }
 
+function addBuildingExtrusion() {
+  map.addLayer({
+    id: "building-extrusion", type: "fill-extrusion", source: "buildings", minzoom: 13.1,
+    paint: { "fill-extrusion-color": colors[activeTheme].building,
+      "fill-extrusion-height": ["number", ["get", "schematic_height_m"], 0],
+      "fill-extrusion-opacity": Number(document.getElementById("building-opacity").value) / 100 },
+  }, "ward-outline-halo");
+}
+
 function addBuildingLayer() {
   buildingsAdded = true;
   buildingAddedAt = performance.now();
   map.addSource("buildings", { type: "geojson", data: "urbansim://app/data/buildings.geojson", promoteId: "spatial_id", maxzoom: 15 });
   map.addLayer({ id: "building-fill", type: "fill", source: "buildings", minzoom: 13.1, paint: {
     "fill-color": activeTheme === "dark" ? "#8294AF" : "#60758F",
-    "fill-opacity": 0.55,
+    "fill-opacity": Number(document.getElementById("building-opacity").value) / 100,
   } }, "ward-outline-halo");
   map.addLayer({ id: "building-outline", type: "line", source: "buildings", minzoom: 13.1, paint: {
     "line-color": activeTheme === "dark" ? "#B8D4EE" : "#425C78",
@@ -226,6 +240,7 @@ function addBuildingLayer() {
 function setOpacity(name, value) {
   if (name === "landuse" && map.getLayer("landuse-fill")) map.setPaintProperty("landuse-fill", "fill-opacity", value);
   if (name === "buildings" && map.getLayer("building-fill")) map.setPaintProperty("building-fill", "fill-opacity", value);
+  if (name === "buildings" && map.getLayer("building-extrusion")) map.setPaintProperty("building-extrusion", "fill-extrusion-opacity", value);
 }
 
 function setTheme(theme) {
@@ -259,6 +274,7 @@ function setTheme(theme) {
   }
   if (buildingsAdded) {
     map.setPaintProperty("building-fill", "fill-color", palette.building);
+    if (map.getLayer("building-extrusion")) map.setPaintProperty("building-extrusion", "fill-extrusion-color", palette.building);
     map.setPaintProperty("building-outline", "line-color", theme === "dark" ? "#B8D4EE" : "#425C78");
   }
   updateStatus();
@@ -270,7 +286,7 @@ function updateStatus() {
     return;
   }
   const buildingText = buildingsAdded
-    ? (buildingRenderMs === null ? " · building outlines loading" : ` · 26,615 flat footprints in ${Math.round(buildingRenderMs)} ms`)
+    ? (buildingRenderMs === null ? " · building footprints loading" : " · 26,615 mapped footprints available")
     : " · buildings load on demand";
   status.textContent = `8 wards · 1,906 roads · offline${buildingText}`;
 }
@@ -302,7 +318,17 @@ function selectFeature(layer, featureId, anchor) {
   geoBridge.inspectFeature(layer, featureId, (valid) => {
     if (!valid && selectedFeature?.featureId === featureId) clearSelection();
   });
-  if (anchor) map.easeTo({ center: anchor, duration: 260, essential: false });
+  if (layer === "wards") {
+    const ward = wardFeatures?.features.find(feature => feature.properties.spatial_id === featureId);
+    if (ward) {
+      const bounds = new maplibregl.LngLatBounds();
+      const polygons = ward.geometry.type === "Polygon" ? [ward.geometry.coordinates] : ward.geometry.coordinates;
+      for (const polygon of polygons) for (const point of polygon[0]) bounds.extend(point);
+      map.fitBounds(bounds, { padding: fitPadding(), maxZoom: 16, duration: 450 });
+    }
+  } else if (anchor) {
+    map.easeTo({ center: anchor, zoom: Math.max(map.getZoom(), 16), duration: 550 });
+  }
 }
 
 function featureLayer(feature) {
@@ -348,7 +374,6 @@ function renderSearchResults(results) {
         setLayerVisible(layer, true);
       }
       const point = [Number(result.longitude), Number(result.latitude)];
-      map.easeTo({ center: point, zoom: Math.max(map.getZoom(), layer === "wards" ? 13 : 16), duration: 550 });
       selectFeature(layer, result.feature_id, point);
       container.hidden = true;
       document.getElementById("geo-search").value = result.label;
@@ -381,6 +406,7 @@ document.getElementById("wards-toggle").addEventListener("change", (event) => se
 document.getElementById("roads-toggle").addEventListener("change", (event) => setLayerVisible("roads", event.target.checked));
 document.getElementById("landuse-toggle").addEventListener("change", (event) => setLayerVisible("landuse", event.target.checked));
 document.getElementById("buildings-toggle").addEventListener("change", (event) => setLayerVisible("buildings", event.target.checked));
+document.getElementById("extrusion-toggle").addEventListener("change", () => setLayerVisible("buildings", layerState.buildings));
 document.getElementById("landuse-opacity").addEventListener("input", (event) => setOpacity("landuse", Number(event.target.value) / 100));
 document.getElementById("building-opacity").addEventListener("input", (event) => setOpacity("buildings", Number(event.target.value) / 100));
 document.getElementById("hybrid-camera").addEventListener("click", () => setCamera("hybrid"));
@@ -393,15 +419,16 @@ document.getElementById("reset-camera").addEventListener("click", () => {
   map.easeTo({ ...camera, pitch: 52, bearing: -10, duration: 480 });
 });
 document.getElementById("reset-layers").addEventListener("click", () => {
+  document.getElementById("extrusion-toggle").checked = false;
   const defaults = { wards: true, roads: true, landuse: false, buildings: false };
   for (const [name, visible] of Object.entries(defaults)) {
     document.getElementById(`${name}-toggle`).checked = visible;
     setLayerVisible(name, visible);
   }
-  document.getElementById("landuse-opacity").value = "48";
-  document.getElementById("building-opacity").value = "55";
-  setOpacity("landuse", 0.48);
-  setOpacity("buildings", 0.55);
+  document.getElementById("landuse-opacity").value = "30";
+  document.getElementById("building-opacity").value = "32";
+  setOpacity("landuse", 0.30);
+  setOpacity("buildings", 0.32);
 });
 document.getElementById("geo-search").addEventListener("input", (event) => {
   clearTimeout(searchDebounce);
@@ -416,8 +443,13 @@ window.addEventListener("resize", () => map.resize());
 
 map.on("load", async () => {
   try {
-    const response = await fetch("urbansim://app/data/manifest.json");
+    const [response, wards] = await Promise.all([
+      fetch("urbansim://app/data/manifest.json"),
+      fetch("urbansim://app/data/wards.geojson"),
+    ]);
     if (!response.ok) throw new Error(`Map manifest returned ${response.status}`);
+    if (!wards.ok) throw new Error(`Ward data returned ${wards.status}`);
+    wardFeatures = await wards.json();
     const data = await response.json();
     addBaseLayers(data);
     map.on("idle", () => {
@@ -446,6 +478,8 @@ window.UrbanSimMap = {
   metrics: () => ({
     initialRenderMs,
     buildingRenderMs,
+    schematicBuildingsVisible: map.getLayer("building-extrusion")
+      ? map.getLayoutProperty("building-extrusion", "visibility") !== "none" : false,
     loaded: map.loaded(),
     zoom: map.getZoom(),
     pitch: map.getPitch(),

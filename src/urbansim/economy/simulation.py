@@ -72,6 +72,10 @@ from urbansim.simulation.scheduler import (
 )
 
 
+class MonthCancelled(Exception):
+    """The caller must discard the interrupted run."""
+
+
 class EconomyInvariantError(ValueError):
     """Raised when an economic, accounting, or stock-flow invariant fails."""
 
@@ -349,6 +353,7 @@ class MinimalEconomySimulation:
         government_config: GovernmentConfig | None = None,
         external_trade_config: ExternalTradeConfig | None = None,
         shocks: tuple[ShockConfig, ...] = (),
+        report_phase: Callable[[str], None] | None = None,
     ) -> None:
         if not isinstance(include_m3_foundation, bool):
             raise TypeError("include_m3_foundation must be a bool")
@@ -389,6 +394,7 @@ class MinimalEconomySimulation:
         self.initial = initialize_economy(
             config, include_m3_foundation=self._m3_foundation_enabled,
             banking_config=banking_config, wage_tax_enabled=self.wage_tax_rate_basis_points is not None,
+            report_phase=report_phase,
         )
         for shock in self.shock_configs:
             valid_targets = (set(self.initial.state.firms) if shock.kind is ShockKind.SUPPLY
@@ -400,6 +406,8 @@ class MinimalEconomySimulation:
             for firm_id in government_config.procurement_firm_ids
         ):
             raise ValueError("government procurement references an unknown firm")
+        if report_phase:
+            report_phase("Preparing scheduler and state snapshots")
         self.state_cell = StateCell(self.initial.state)
         self.event_transactions = EconomicEventTransaction(self.initial.ledger, self.state_cell)
         self.scheduler = Scheduler(
@@ -451,6 +459,7 @@ class MinimalEconomySimulation:
         self._retry_needs_settlement_resume = False
         self._active_opening_inventory: dict[tuple[UUID, UUID], int] = {}
         self._opening_government_debt = 0
+        self._month_checkpoint: Callable[[str | None], None] | None = None
 
         self.scheduler.register_event_handler("economy_month_open", self._month_open_event)
         for index in range(config.months):
@@ -770,7 +779,14 @@ class MinimalEconomySimulation:
     def _month_open_event(self, state: EconomyState, event: SimulationEvent[object]):
         return state, {"period": event.inputs["period"]}
 
-    def run_month(self) -> tuple[MonthlyClose[object], MonthlyMetrics]:
+    def run_month(self, *, checkpoint: Callable[[str | None], None] | None = None) -> tuple[MonthlyClose[object], MonthlyMetrics]:
+        self._month_checkpoint = checkpoint
+        try:
+            return self._run_month()
+        finally:
+            self._month_checkpoint = None
+
+    def _run_month(self) -> tuple[MonthlyClose[object], MonthlyMetrics]:
         if len(self._metrics) >= self.config.months:
             raise RuntimeError("configured simulation horizon is complete")
         month = self.scheduler.clock.current_month
@@ -788,13 +804,16 @@ class MinimalEconomySimulation:
                 self._opening_government_debt = (
                     debt_balance - prior_same_month_borrowing + prior_same_month_repayment
                 )
+            balances = self.ledger.balances_paise()
             self._opening_cash = {
-                person.cash_account_id: self.ledger.balance_paise(person.cash_account_id)
+                person.cash_account_id: balances[person.cash_account_id]
                 for person in state.individuals.values()
             }
             self._active_opening_inventory = dict(state.inventory_units)
             self._active_month_context = month
-        close = self.scheduler.run_month()
+        close = self.scheduler.run_month(checkpoint=self._month_checkpoint)
+        if self._month_checkpoint:
+            self._month_checkpoint("Building monthly metrics")
         metadata = ReproducibilityMetadata(
             close.metadata.seed,
             close.metadata.rng_states,
@@ -877,6 +896,8 @@ class MinimalEconomySimulation:
                 return self.state_cell.value
             try:
                 return handler(state, snapshot, rngs)
+            except MonthCancelled:
+                raise
             except Exception as error:
                 self._phase_failures.append((self._active_month, name, str(error)))
                 return self.state_cell.value
@@ -894,6 +915,8 @@ class MinimalEconomySimulation:
         *,
         remember_retry: bool = True,
     ) -> EconomicEventOutcome | None:
+        if self._month_checkpoint:
+            self._month_checkpoint(None)
         try:
             outcome = self.event_transactions.execute_event(
                 event_id, fingerprint, prepare,
@@ -1057,6 +1080,7 @@ class MinimalEconomySimulation:
         # Agent-level application decisions are generated before matching.
         self._applications = submit_applications(
             current, rngs.get("labour_matching"), self.config.skill_preference_weight,
+            checkpoint=self._month_checkpoint,
         )
         return current
 
@@ -1085,13 +1109,10 @@ class MinimalEconomySimulation:
         )
         payroll_reserved = {
             firm_id: self.ledger.balance_paise(firm.cash_account_id)
-            - sum(
-                employment.wage_paise_per_month
-                for employment in current.active_employments()
-                if employment.firm_id == firm_id
-            )
             for firm_id, firm in current.firms.items()
         }
+        for employment in current.active_employments():
+            payroll_reserved[employment.firm_id] -= employment.wage_paise_per_month
         for match in matches:
             if payroll_reserved[match.firm_id] < match.wage_paise_per_month:
                 continue
@@ -1559,6 +1580,10 @@ class MinimalEconomySimulation:
         elif (state.external_sector is not None
               and state.external_sector.settlement_position_foreign_minor != 0):
             raise EconomyInvariantError("external settlement position cannot exist without trade records")
+        hours_by_firm: dict[UUID, int] = {}
+        for employment in active:
+            hours = employment.hours_per_month * state.individuals[employment.individual_id].productivity_permille // 1_000
+            hours_by_firm[employment.firm_id] = hours_by_firm.get(employment.firm_id, 0) + hours
         for firm_id, firm in state.firms.items():
             key = (firm_id, firm.product_id)
             opening = self._active_opening_inventory.get(key, 0)
@@ -1570,10 +1595,7 @@ class MinimalEconomySimulation:
                 raise EconomyInvariantError(f"inventory flow does not reconcile for firm {firm_id}")
             if production_by_firm[firm_id] > firm.capacity_units_per_month:
                 raise EconomyInvariantError("production exceeded firm capacity")
-            employed_hours = sum(
-                item.hours_per_month * state.individuals[item.individual_id].productivity_permille // 1_000
-                for item in active if item.firm_id == firm_id
-            )
+            employed_hours = hours_by_firm.get(firm_id, 0)
             if production_by_firm[firm_id] > employed_hours // firm.labour_hours_per_unit:
                 raise EconomyInvariantError("production exceeded fixed labour-input availability")
 
@@ -1588,15 +1610,15 @@ class MinimalEconomySimulation:
                 if event.amount_paise != event.quantity_units * sale_price:
                     raise EconomyInvariantError("sale amount does not match its historical monthly price")
 
+        household_cash: dict[UUID, int] = {}
+        for item in state.contributions:
+            household_cash[item.household_id] = household_cash.get(item.household_id, 0) + item.amount_paise
+        for event in state.events:
+            if event.event_type == "government-transfer":
+                household_id = event.entity_ids[-1]
+                household_cash[household_id] = household_cash.get(household_id, 0) + event.amount_paise
         for household_id, household in state.households.items():
-            recorded = sum(
-                item.amount_paise for item in state.contributions
-                if item.household_id == household_id
-            ) + sum(
-                event.amount_paise for event in state.events
-                if event.event_type == "government-transfer"
-                and event.entity_ids[-1] == household_id
-            )
+            recorded = household_cash.get(household_id, 0)
             if self.ledger.balance_paise(household.cash_account_id) != recorded:
                 raise EconomyInvariantError(
                     "household cash is not reconciled to contributions and government transfers"

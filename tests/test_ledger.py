@@ -50,6 +50,7 @@ def test_pending_entries_do_not_affect_balances_and_failed_post_is_atomic() -> N
     ledger.stage(pending)
 
     assert ledger.balance_paise(cash.account_id) == 0
+    assert dict(ledger.balances_paise()) == {cash.account_id: 0, income.account_id: 0}
     with pytest.raises(AccountingError, match="at least two entries"):
         ledger.post(pending.transaction_id)
 
@@ -87,6 +88,9 @@ def test_posting_derives_balances_using_each_accounts_normal_side() -> None:
         50,
     ]
     assert posted.debits_paise == posted.credits_paise
+    assert dict(ledger.balances_paise()) == {
+        item.account_id: ledger.balance_paise(item.account_id) for item in accounts
+    }
     ledger.assert_invariants()
 
 

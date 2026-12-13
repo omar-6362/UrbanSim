@@ -107,6 +107,7 @@ def build_monthly_metrics(
     configuration_version: str,
     external_trade_config: ExternalTradeConfig | None = None,
 ) -> MonthlyMetrics:
+    balances = ledger.balances_paise()
     next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     period_tx = tuple(
         tx for tx in ledger.posted_transactions
@@ -149,8 +150,8 @@ def build_monthly_metrics(
             identifier,
             incomes[identifier],
             consumption[identifier],
-            ledger.balance_paise(person.cash_account_id),
-            ledger.balance_paise(person.cash_account_id) - opening_cash.get(person.cash_account_id, 0),
+            balances[person.cash_account_id],
+            balances[person.cash_account_id] - opening_cash.get(person.cash_account_id, 0),
         )
         for identifier, person in sorted(state.individuals.items(), key=lambda item: item[0].int)
     )
@@ -176,11 +177,20 @@ def build_monthly_metrics(
     household_metrics = tuple(
         HouseholdMetrics(household_id, active_members[household_id], contributions[household_id],
                          shared_expenses[household_id],
-                         ledger.balance_paise(state.households[household_id].cash_account_id))
+                         balances[state.households[household_id].cash_account_id])
         for household_id in sorted(state.households, key=lambda item: item.int)
     )
 
     records = [event for event in state.events if event.month == month]
+    production_by_firm: dict[UUID, int] = {}
+    sales_by_firm: dict[UUID, int] = {}
+    for event in records:
+        if event.event_type == "production" and len(event.entity_ids) == 1:
+            firm_id = event.entity_ids[0]
+            production_by_firm[firm_id] = production_by_firm.get(firm_id, 0) + event.quantity_units
+        elif event.event_type == "sale" and len(event.entity_ids) > 1:
+            firm_id = event.entity_ids[1]
+            sales_by_firm[firm_id] = sales_by_firm.get(firm_id, 0) + event.quantity_units
     firms: list[FirmMetrics] = []
     inventory_reconciled = True
     imported_by_firm = {firm_id: 0 for firm_id in state.firms}
@@ -198,8 +208,8 @@ def build_monthly_metrics(
             else:
                 target[firm_id] += quantity
     for firm_id, firm in sorted(state.firms.items(), key=lambda item: item[0].int):
-        production = sum(event.quantity_units for event in records if event.event_type == "production" and event.entity_ids == (firm_id,))
-        sales = sum(event.quantity_units for event in records if event.event_type == "sale" and len(event.entity_ids) > 1 and event.entity_ids[1] == firm_id)
+        production = production_by_firm.get(firm_id, 0)
+        sales = sales_by_firm.get(firm_id, 0)
         opening = opening_inventory.get((firm_id, firm.product_id), 0)
         closing = state.inventory_units.get((firm_id, firm.product_id), 0)
         # Opening inventory is supplied separately; current production, trade
@@ -211,7 +221,7 @@ def build_monthly_metrics(
         firms.append(FirmMetrics(
             firm_id, production, sales, closing,
             revenue[firm_id], wages[firm_id], revenue[firm_id] - wages[firm_id],
-            ledger.balance_paise(firm.cash_account_id),
+            balances[firm.cash_account_id],
             imported_by_firm[firm_id], exported_by_firm[firm_id],
         ))
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Mapping
+from typing import Callable, Mapping
 from dataclasses import dataclass, replace
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -62,6 +62,7 @@ def initialize_economy(
     include_m3_foundation: bool = False,
     banking_config: BankingConfig | None = None,
     wage_tax_enabled: bool = False,
+    report_phase: Callable[[str], None] | None = None,
 ) -> InitialEconomy:
     """Create the M2 economy, optionally with zero-balance M3 account structure.
 
@@ -90,6 +91,8 @@ def initialize_economy(
         product_id, "Staple goods", "unit", config.product_price_paise, provenance
     )
 
+    if report_phase:
+        report_phase("Creating individuals")
     for index in range(config.population):
         person_id = stable_id(namespace, f"individual:{index:06d}")
         skill = config.skill_categories[index % len(config.skill_categories)]
@@ -121,6 +124,8 @@ def initialize_economy(
             tax_expense.account_id if tax_expense else None,
         )
 
+    if report_phase:
+        report_phase("Creating households and memberships")
     household_count = (config.population + config.household_size - 1) // config.household_size
     for household_index in range(household_count):
         household_id = stable_id(namespace, f"household:{household_index:06d}")
@@ -143,6 +148,8 @@ def initialize_economy(
                 provenance=provenance,
             )
 
+    if report_phase:
+        report_phase("Creating firms and vacancies")
     for index in range(config.firm_count):
         firm_id = stable_id(namespace, f"firm:{index:06d}")
         owner = f"firm:{firm_id}"
@@ -172,6 +179,8 @@ def initialize_economy(
         state.inventory_units[(firm_id, product_id)] = 0
 
     if include_m3_foundation:
+        if report_phase:
+            report_phase("Creating institutional accounts")
         for person_id, person in tuple(state.individuals.items()):
             debt_asset = _account(namespace, f"individual:{person_id}", "government-debt",
                                   f"Individual {person_id} government debt", AccountCategory.ASSET)
@@ -307,6 +316,8 @@ def initialize_economy(
             stable_id(namespace, "m3:aggregate-external-sector"), provenance
         )
 
+    if report_phase:
+        report_phase("Posting and validating opening balances")
     ledger = Ledger(accounts)
     opening = JournalTransaction(
         stable_id(namespace, "opening-transaction"),
@@ -343,6 +354,8 @@ def initialize_economy(
                                  banking_config.initial_reserves_paise),
         ))
     if include_m3_foundation:
+        if report_phase:
+            report_phase("Validating institutional accounts")
         validate_m3_financial_contracts(state, ledger)
     return InitialEconomy(
         state, ledger, namespace, opening,

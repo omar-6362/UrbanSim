@@ -117,3 +117,9 @@ body[data-theme="light"] .maplibregl-ctrl button .maplibregl-ctrl-icon { filter:
   .legend-item { font-size: 8px; }
   .attribution { max-width: 58%; right: 5px; font-size: 7px; }
 }
+@media (max-width: 680px) {
+  .search-box { top: 58px; left: 226px; right: 10px; width: auto; transform: none; }
+}
+@media (max-height: 600px) {
+  .layer-panel { max-height: calc(100% - 50px); overflow-y: auto; }
+}

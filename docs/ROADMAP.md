@@ -30,6 +30,10 @@ M7.1–M7.4 deliver the desktop shell, offline map, geographic inspection, simul
 
 Keep the dashboard as a thin interface over the existing simulation and metric APIs. Avoid production infrastructure, authentication systems, distributed workers, new economic mechanisms, and complex GIS processing unless a later approved scope requires them.
 
+## v1.1 desktop refinement
+
+UrbanSim v1.1 desktop refinement is recorded separately in the [v1.1 closeout](V1.1_CLOSEOUT.md). Verification covers two completed months at the 10,000-person target, dashboard publication and native desktop workflows. Full target-horizon timing and agent map assignments remain open limitations.
+
 ## Roadmap authority
 
 The milestone names and order in this file are the original project roadmap. M1 remains authoritative for economic assumptions, architecture boundaries, agent autonomy, accounting, scheduler semantics, and ML governance. M2, M3, and M4 documents define the accepted implementation and limits of those completed increments. The M5 plan adds scope and acceptance criteria for the next milestone without changing those baselines.

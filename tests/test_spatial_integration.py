@@ -52,6 +52,16 @@ def test_spatial_queries_and_entity_location_registry():
     assert data.location_for_entity(entity_id) == reference
 
 
+def test_target_population_has_no_implicit_spatial_assignments():
+    state = initialize_economy(EconomyConfig(
+        population=10_000, firm_count=500, positions_per_firm=20, months=24, seed=2026,
+    )).state
+    spatial = load_south_study_area()
+    for entities in (state.individuals, state.households, state.firms):
+        assert entities
+        assert all(spatial.location_for_entity(identifier) is None for identifier in entities)
+
+
 
 
 def test_initialized_entity_locations_are_explicit_and_preserve_economic_state():

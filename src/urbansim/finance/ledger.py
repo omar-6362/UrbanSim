@@ -137,6 +137,7 @@ class Ledger:
         self._lock = RLock()
         self._accounts: dict[UUID, Account] = {}
         self._transactions: dict[UUID, JournalTransaction] = {}
+        self._balances: dict[UUID, int] = {}
         for account in accounts:
             self.add_account(account)
 
@@ -145,10 +146,18 @@ class Ledger:
         with self._lock:
             return MappingProxyType(self._accounts.copy())
 
+    def get_account(self, account_id: UUID) -> Account | None:
+        with self._lock:
+            return self._accounts.get(account_id)
+
     @property
     def transactions(self) -> tuple[JournalTransaction, ...]:
         with self._lock:
             return tuple(self._transactions.values())
+
+    def get_transaction(self, transaction_id: UUID) -> JournalTransaction | None:
+        with self._lock:
+            return self._transactions.get(transaction_id)
 
     @property
     def posted_transactions(self) -> tuple[JournalTransaction, ...]:
@@ -174,9 +183,8 @@ class Ledger:
         with self._lock:
             if account.account_id in self._accounts:
                 raise AccountingError(f"account {account.account_id} already exists")
-            updated_accounts = self._accounts.copy()
-            updated_accounts[account.account_id] = account
-            self._accounts = updated_accounts
+            self._accounts[account.account_id] = account
+            self._balances[account.account_id] = 0
 
     def stage(self, transaction: JournalTransaction) -> None:
         """Record a pending transaction without changing any account balance."""
@@ -188,9 +196,7 @@ class Ledger:
             if transaction.transaction_id in self._transactions:
                 raise AccountingError(f"transaction {transaction.transaction_id} already exists")
             self._validate_accounts(transaction)
-            updated_transactions = self._transactions.copy()
-            updated_transactions[transaction.transaction_id] = transaction
-            self._transactions = updated_transactions
+            self._transactions[transaction.transaction_id] = transaction
 
     def post(self, transaction_id: UUID) -> JournalTransaction:
         """Validate every journal leg, then publish the posted record atomically."""
@@ -200,9 +206,7 @@ class Ledger:
                 raise AccountingError("a staged pending transaction is required for posting")
             self._validate_postable(transaction)
             posted = replace(transaction, status=TransactionStatus.POSTED)
-            updated_transactions = self._transactions.copy()
-            updated_transactions[transaction_id] = posted
-            self._transactions = updated_transactions
+            self._record_posted(posted)
             return posted
 
     def reverse(
@@ -242,43 +246,38 @@ class Ledger:
                 reversal_of=transaction_id,
             )
             self._validate_postable(reversal)
-            updated_transactions = self._transactions.copy()
-            updated_transactions[reversal_id] = reversal
-            self._transactions = updated_transactions
+            self._record_posted(reversal)
             return reversal
+
+    def _record_posted(self, transaction: JournalTransaction) -> None:
+        """Publish a validated journal and its derived balances under the Ledger lock."""
+        self._transactions[transaction.transaction_id] = transaction
+        for entry in transaction.entries:
+            normal_side = self._accounts[entry.account_id].normal_side
+            self._balances[entry.account_id] += entry.amount_paise if entry.side is normal_side else -entry.amount_paise
 
     def balance_paise(self, account_id: UUID) -> int:
         with self._lock:
-            account = self._accounts.get(account_id)
-            if account is None:
+            if account_id not in self._balances:
                 raise AccountingError(f"unknown account {account_id}")
-            balance = 0
-            for transaction in self._transactions.values():
-                if transaction.status is not TransactionStatus.POSTED:
-                    continue
-                for entry in transaction.entries:
-                    if entry.account_id == account_id:
-                        balance += entry.amount_paise * (
-                            1 if entry.side is account.normal_side else -1
-                        )
-            return balance
+            return self._balances[account_id]
 
     def balances_paise(self) -> Mapping[UUID, int]:
         with self._lock:
-            balances = {
-                account_id: self.balance_paise(account_id)
-                for account_id in self._accounts
-            }
-            return MappingProxyType(balances)
+            return MappingProxyType(self._balances.copy())
 
     def assert_invariants(self) -> None:
         """Raise AccountingError if any stored journal violates ledger rules."""
         with self._lock:
             reversed_ids: set[UUID] = set()
+            balances = dict.fromkeys(self._accounts, 0)
             for transaction in self._transactions.values():
                 self._validate_accounts(transaction)
                 if transaction.status is TransactionStatus.POSTED:
                     self._validate_postable(transaction, check_account_limits=False)
+                    for entry in transaction.entries:
+                        normal_side = self._accounts[entry.account_id].normal_side
+                        balances[entry.account_id] += entry.amount_paise if entry.side is normal_side else -entry.amount_paise
                 if transaction.reversal_of is not None:
                     original = self._transactions.get(transaction.reversal_of)
                     if original is None or original.status is not TransactionStatus.POSTED:
@@ -286,8 +285,10 @@ class Ledger:
                     if transaction.reversal_of in reversed_ids:
                         raise AccountingError("a transaction has multiple reversals")
                     reversed_ids.add(transaction.reversal_of)
-            for account_id, account in self._accounts.items():
-                if self.balance_paise(account_id) < -account.overdraft_limit_paise:
+            if balances != self._balances:
+                raise AccountingError("derived balances do not match posted journals")
+            for account_id, balance in balances.items():
+                if balance < -self._accounts[account_id].overdraft_limit_paise:
                     raise AccountingError(
                         f"account {account_id} exceeds its authorised overdraft"
                     )

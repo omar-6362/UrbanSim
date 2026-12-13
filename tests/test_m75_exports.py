@@ -131,11 +131,15 @@ def test_file_actions_export_active_run_and_disable_after_reset(app, tmp_path, m
         assert len(comparison["monthly_comparison"]) == 12
 
         window.reset_button.click()
+        wait_for(lambda: window.simulation_status.text() == "Cancelled")
+        assert window.export_month_action.isEnabled()
+        window.reset_button.click()
         wait_for(lambda: window.progress.value() == 0)
         assert not window.export_history_action.isEnabled()
         assert not window.export_month_action.isEnabled()
     finally:
         window.close()
+        wait_for(lambda: not window.isVisible() and not window._workers_running())
 
 
 def test_m6_comparison_uses_saved_points_and_checks_arm_coverage(app):

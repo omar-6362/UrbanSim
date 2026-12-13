@@ -20,15 +20,16 @@
     <label class="layer-row"><input id="roads-toggle" type="checkbox" checked><span class="swatch road"></span><span>OSM roads</span><span class="count">1,906</span></label>
     <label class="layer-row"><input id="landuse-toggle" type="checkbox"><span class="swatch land"></span><span>OSM land use</span><span class="count">349</span></label>
     <label class="layer-row"><input id="buildings-toggle" type="checkbox"><span class="swatch building"></span><span>Building footprints</span><span class="count">26,615</span></label>
-    <div class="opacity-control"><label for="landuse-opacity">Land use opacity</label><input id="landuse-opacity" type="range" min="10" max="85" value="48"></div>
-    <div class="opacity-control"><label for="building-opacity">Building opacity</label><input id="building-opacity" type="range" min="10" max="85" value="55"></div>
+    <label class="layer-row"><input id="extrusion-toggle" type="checkbox"><span>Schematic building heights — not measured</span></label>
+    <div class="opacity-control"><label for="landuse-opacity">Land use opacity</label><input id="landuse-opacity" type="range" min="10" max="85" value="30"></div>
+    <div class="opacity-control"><label for="building-opacity">Building opacity</label><input id="building-opacity" type="range" min="10" max="85" value="32"></div>
     <div class="legend-title">VISUAL KEY</div>
     <div class="legend-item"><span class="legend-boundary"></span>Operational ward edge</div>
     <div class="legend-item"><span class="legend-road"></span>Road hierarchy</div>
     <div class="legend-item"><span class="legend-land"></span>Tagged OSM land use</div>
     <div class="legend-item"><span class="legend-building"></span>Flat footprint outline</div>
     <button id="reset-layers" class="reset-layers" type="button">Restore default layers</button>
-    <div class="panel-foot">Pilot geography · display only</div>
+    <div id="agent-coverage" class="panel-foot">No agent locations are assigned to the map. Population density is unavailable.</div>
   </section>
 
   <section class="search-box glass" aria-label="Geographical search">
@@ -40,7 +41,7 @@
   <section class="camera-panel glass" aria-label="Camera mode">
     <button id="hybrid-camera" class="camera-button active" type="button">2.5D hybrid</button>
     <button id="topdown-camera" class="camera-button" type="button">2D top-down</button>
-    <button id="reset-camera" class="reset-button" type="button" aria-label="Reset camera" title="Reset camera">↺</button>
+    <button id="reset-camera" class="reset-button" type="button" aria-label="Full study area" title="Full study area">↺</button>
   </section>
 
   <div id="map-status" class="map-status glass">Loading verified M4 layers…</div>

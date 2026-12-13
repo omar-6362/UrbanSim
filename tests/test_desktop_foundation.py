@@ -13,12 +13,13 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("PySide6.QtWebEngineWidgets")
 
-from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, QSize, QTimer, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QTabWidget
 from PySide6.QtTest import QTest
 
 from urbansim_app.main_window import MainWindow, NAVIGATION_ITEMS
-from urbansim_app.map_data import EXPECTED_FEATURES, MAP_DATA_DIR, ensure_display_data
+from urbansim_app.map_data import EXPECTED_FEATURES, MAP_DATA_DIR, ensure_display_data, schematic_height_metres
 
 
 @pytest.fixture(scope="session")
@@ -32,8 +33,30 @@ def window(application):
     instance.show()
     application.processEvents()
     yield instance
-    instance.close()
-    application.processEvents()
+    _close_window(instance)
+
+
+def _wait_until(predicate, timeout=60):
+    deadline = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < deadline:
+        QTest.qWait(20)
+    assert predicate()
+
+
+def _close_window(window):
+    window.close()
+    loop = QEventLoop()
+    poll = QTimer(interval=20)
+    poll.timeout.connect(lambda: loop.quit() if not window.isVisible() else None)
+    poll.start()
+    if window.isVisible():
+        QTimer.singleShot(60_000, loop.quit)
+        loop.exec()
+    assert not window.isVisible(), (
+        window.month_label.text(), window._simulation_thread.isRunning(),
+        window.map_widget._worker.isRunning(), window._shutdown_clock.isActive(),
+    )
+    assert not window._workers_running()
 
 
 def test_window_renders_and_has_requested_navigation_and_timeline(window):
@@ -57,23 +80,40 @@ def test_sidebars_collapse_independently_and_workspace_expands(window, applicati
     application.processEvents()
     before = window.central_workspace.width()
 
-    window.toggle_left_action.setChecked(False)
+    assert window.collapse_left_button.arrowType() == Qt.ArrowType.LeftArrow
+    assert window.collapse_right_button.arrowType() == Qt.ArrowType.RightArrow
+    assert window.expand_left_button.arrowType() == Qt.ArrowType.RightArrow
+    assert window.expand_right_button.arrowType() == Qt.ArrowType.LeftArrow
+
+    window.collapse_left_button.click()
     application.processEvents()
     after_left = window.central_workspace.width()
     assert not window.left_sidebar.isVisible()
+    assert window.expand_left_button.isVisible()
     assert window.right_sidebar.isVisible()
     assert after_left > before
 
-    window.toggle_right_action.setChecked(False)
+    window.collapse_right_button.click()
     application.processEvents()
     after_both = window.central_workspace.width()
     assert not window.right_sidebar.isVisible()
+    assert window.expand_right_button.isVisible()
     assert after_both > after_left
 
-    window.toggle_left_action.setChecked(True)
+    window.expand_left_button.click()
     application.processEvents()
     assert window.left_sidebar.isVisible()
     assert not window.right_sidebar.isVisible()
+    assert not window.expand_left_button.isVisible()
+    assert window.expand_right_button.isVisible()
+    assert window.central_workspace.width() > before
+
+    window.toggle_right_action.trigger()
+    application.processEvents()
+    assert window.right_sidebar.isVisible()
+    assert window.toggle_left_action.isChecked()
+    assert window.toggle_right_action.isChecked()
+    assert not window.expand_right_button.isVisible()
 
 
 def test_navigation_and_theme_switch_keep_the_same_workspace(window, application):
@@ -96,18 +136,64 @@ def test_horizontal_splitter_resizes_all_three_sections(window, application):
     window.workspace_splitter.setSizes([320, 880, 280])
     application.processEvents()
     left, centre, right = window.workspace_splitter.sizes()
-    assert left >= 220
-    assert centre >= 420
-    assert right >= 240
+    assert left >= window.left_sidebar.minimumWidth()
+    assert centre >= window.central_workspace.minimumWidth()
+    assert right >= window.right_sidebar.minimumWidth()
+
+
+def test_workspace_content_stays_reachable_when_resized(window, application):
+    window.set_theme("dark")
+    compact = window.minimumSize()
+    default = window.size()
+    for size in (default, compact, QSize(1024, 640), QSize(1280, 720), QSize(1760, 1000)):
+        window.resize(size)
+        application.processEvents()
+        assert window.timeline.isVisible()
+        for button in (window.play_button, window.pause_button, window.step_button, window.reset_button):
+            assert button.isVisible()
+            assert button.height() >= button.sizeHint().height()
+
+    window.resize(compact)
+    for name, panel, target in (
+        ("Configuration", window.configuration_panel, window.configuration_panel.initialize_button),
+        ("Experiments", window.experiment_dashboard, window.experiment_dashboard.month_table),
+        ("Agents and households", window.dashboard, window.dashboard.household_table),
+    ):
+        window._navigation_buttons[name].click()
+        if name == "Experiments":
+            panel.findChild(QTabWidget).setCurrentIndex(1)
+        application.processEvents()
+        assert window.workspace_stack.currentWidget() is panel
+        scroll = panel.findChild(QScrollArea, "PanelScroll")
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert scroll.verticalScrollBar().maximum() > 0
+        scroll.ensureWidgetVisible(target, 0, 0)
+        application.processEvents()
+        assert scroll.verticalScrollBar().value() > 0
+        target_center = target.mapTo(scroll.viewport(), target.rect().center())
+        assert scroll.viewport().rect().contains(target_center)
+        assert window.timeline.isVisible()
 
 
 def test_m74_configuration_timeline_dashboard_and_reset(window, application):
     panel = window.configuration_panel
-    panel.population.setValue(12)
+    editor = panel.population.lineEdit()
+    editor.selectAll()
+    QTest.keyClicks(editor, "12")
+    assert panel.population.value() == 12
+    wheel = QWheelEvent(
+        QPointF(5, 5), QPointF(panel.population.mapToGlobal(QPoint(5, 5))),
+        QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+    )
+    QApplication.sendEvent(panel.population, wheel)
+    assert panel.population.value() == 12
     panel.firm_count.setValue(3)
     panel.positions.setValue(2)
     panel.months.setValue(2)
     panel.seed.setValue(17)
+    panel.government_enabled.setChecked(True)
+    panel.tax_rate.setValue(5)
     panel.initialize_button.click()
 
     def wait_until(predicate, timeout=15):
@@ -118,11 +204,35 @@ def test_m74_configuration_timeline_dashboard_and_reset(window, application):
         assert predicate(), f"timed out in state {window.simulation_status.text()}"
 
     wait_until(lambda: window.simulation_status.text() == "Ready")
+    assert "first monthly results" in window.dashboard.results_notice.text()
+    assert window.dashboard.market_table.rowCount() == 0
     assert "seed 17" in panel.active_configuration.text()
     assert window.play_button.isEnabled()
     window.step_button.click()
     wait_until(lambda: window.progress.value() == 1 and window.simulation_status.text() == "Paused")
     assert len(window.dashboard._history) == 1
+    first = window.dashboard._history[0]
+    for index, table, expected_rows in (
+        (0, window.dashboard.overview_table, None),
+        (1, window.dashboard.people_table, len(first.individuals)),
+        (1, window.dashboard.household_table, len(first.households)),
+        (2, window.dashboard.firm_table, len(first.firms)),
+        (3, window.dashboard.market_table, len(first.markets)),
+        (4, window.dashboard.government_table, None),
+    ):
+        window.dashboard.tabs.setCurrentIndex(index)
+        assert table.rowCount() > 0
+        if expected_rows is not None:
+            assert table.rowCount() == expected_rows
+    market = first.markets[0]
+    assert [window.dashboard.market_table.item(0, col).text() for col in (1, 2, 3)] == [
+        str(market.aggregate_demand_units), str(market.fulfilled_units), str(market.unmet_demand_units)
+    ]
+    assert first.government_actual is not None
+    assert window.dashboard.government_table.item(1, 0).text() == "Tax collected"
+    assert f"{first.government_actual.tax_collected_paise / 100:,.2f}" in (
+        window.dashboard.government_table.item(1, 1).text()
+    )
 
     window.play_button.click()
     wait_until(lambda: window.simulation_status.text() == "Completed")
@@ -133,13 +243,31 @@ def test_m74_configuration_timeline_dashboard_and_reset(window, application):
     window._navigation_buttons["Economy"].click()
     assert window.workspace_stack.currentWidget() is window.dashboard
     assert window.dashboard.overview_table.rowCount() > 0
+    snapshot = window.dashboard._history[-1]
+    output_paise = sum(firm.production_units for firm in snapshot.firms) * snapshot.markets[0].nominal_price_paise
+    assert window.dashboard.overview_table.item(0, 0).text() == "Model GDP estimate"
+    assert f"{output_paise / 100:,.2f}" in window.dashboard.overview_table.item(0, 1).text()
     assert window.map_widget is not None
+    window.dashboard.month_selector.setCurrentIndex(0)
+    assert window.dashboard._selected() is first
 
     window.reset_button.click()
     wait_until(lambda: window.simulation_status.text() == "Ready")
     assert window.progress.value() == 0
     assert not window.dashboard._history
     assert window.map_widget is not None
+    window.step_button.click()
+    wait_until(lambda: window.simulation_status.text() == "Paused")
+    window.reset_button.click()
+    wait_until(lambda: window.simulation_status.text() == "Cancelled")
+    assert len(window.dashboard._history) == 1
+    assert window.dashboard.market_table.rowCount() == 1
+    window.dashboard.set_run_status("failed")
+    assert "Failed" in window.dashboard.results_notice.text()
+    assert window.dashboard.market_table.rowCount() == 1
+    window.dashboard.clear_history()
+    assert "failed before any monthly results" in window.dashboard.results_notice.text()
+    assert window.dashboard.market_table.rowCount() == 0
 
 
 def _run_javascript(window, source: str, timeout_ms: int = 5000):
@@ -151,6 +279,101 @@ def _run_javascript(window, source: str, timeout_ms: int = 5000):
     QTimer.singleShot(timeout_ms, loop.quit)
     loop.exec()
     return result[0] if result else None
+
+
+def test_target_initialization_keeps_gui_running_and_can_cancel(window, application):
+    panel = window.configuration_panel
+    for control, value in (
+        (panel.population, 10_000), (panel.firm_count, 500), (panel.positions, 20),
+        (panel.months, 24), (panel.seed, 2026),
+    ):
+        control.setValue(value)
+
+    def wait_for_status(expected):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and window.simulation_status.text() != expected:
+            QTest.qWait(20)
+        assert window.simulation_status.text() == expected
+
+    panel.initialize_button.click()
+    window.reset_button.click()
+    wait_for_status("Cancelled")
+    assert not window.play_button.isEnabled()
+    assert not window._simulation_history
+
+    labels = []
+    phases = []
+    window._simulation_worker.initialization_phase.connect(phases.append)
+    heartbeat = QTimer(interval=20)
+    heartbeat.timeout.connect(lambda: labels.append(window.month_label.text()))
+    heartbeat.start()
+    panel.initialize_button.click()
+    wait_for_status("Ready")
+    heartbeat.stop()
+    assert window._simulation_config.population == 10_000
+    assert window._simulation_config.months == 24
+    assert "Preparing scheduler and state snapshots" in phases
+    assert len(labels) >= 2
+
+    window.play_button.click()
+    _wait_until(window._execution_clock.isActive)
+    window.pause_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Paused")
+    assert window.progress.value() == 0
+    window.play_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Running")
+    window.reset_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Cancelled")
+
+    panel.initialize_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Ready")
+    window.play_button.click()
+    _wait_until(window._execution_clock.isActive)
+    window.close()
+    assert window.simulation_status.text() == "Shutting down"
+    _close_window(window)
+
+
+def test_close_during_initialization(window):
+    window.configuration_panel.population.setValue(10_000)
+    window.configuration_panel.initialize_button.click()
+    assert window.simulation_status.text().startswith("Initializing")
+    _close_window(window)
+
+
+def test_pause_and_step_an_inflight_month(window, monkeypatch):
+    from urbansim.economy.simulation import MinimalEconomySimulation
+
+    original = MinimalEconomySimulation.run_month
+    simulations = []
+
+    def slow_month(simulation, *, checkpoint=None):
+        simulations.append(simulation)
+        for _ in range(30):
+            time.sleep(0.02)
+            checkpoint("Test workload")
+        return original(simulation, checkpoint=checkpoint)
+
+    monkeypatch.setattr(MinimalEconomySimulation, "run_month", slow_month)
+    panel = window.configuration_panel
+    panel.population.setValue(8)
+    panel.firm_count.setValue(2)
+    panel.months.setValue(3)
+    panel.initialize_button.click()
+    _wait_until(window.play_button.isEnabled)
+    window.play_button.click()
+    _wait_until(lambda: "Test workload" in window.month_label.text())
+    window.pause_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Paused")
+    assert window.progress.value() == 0
+    window.step_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Paused" and window.progress.value() == 1)
+    QTest.qWait(350)
+    assert len(simulations) == 1
+    window.play_button.click()
+    _wait_until(lambda: len(simulations) == 2)
+    assert simulations[0] is simulations[1]
+    _close_window(window)
 
 
 def _wait_for_map(window, timeout_seconds: float = 60.0):
@@ -189,6 +412,12 @@ def test_map_data_cache_has_verified_m4_counts_and_wgs84_features():
         data = json.loads((MAP_DATA_DIR / f"{layer}.geojson").read_text(encoding="utf-8"))
         assert len(data["features"]) == expected_count
         assert data["features"][0]["id"] == data["features"][0]["properties"]["spatial_id"]
+        if layer == "buildings":
+            heights = {feature["id"]: feature["properties"]["schematic_height_m"] for feature in data["features"]}
+            assert heights == {identifier: schematic_height_metres(identifier) for identifier in heights}
+            assert min(heights.values()) == 3 and max(heights.values()) == 36
+            assert 0.78 < sum(height <= 12 for height in heights.values()) / expected_count < 0.82
+            assert 0.02 < sum(height >= 25 for height in heights.values()) / expected_count < 0.04
         coordinates = data["features"][0]["geometry"]["coordinates"]
         while isinstance(coordinates[0], list):
             coordinates = coordinates[0]
@@ -204,9 +433,24 @@ def test_maplibre_loads_offline_layers_and_supports_theme_camera_and_lazy_buildi
     page = window.map_widget.web_view.page()
     assert page.url().scheme() == "urbansim"
     assert _run_javascript(window, "document.body.dataset.theme") == "dark"
+    assert "No agent locations are assigned" in _run_javascript(
+        window, "document.getElementById('agent-coverage').textContent"
+    )
     assert _run_javascript(window, "window.UrbanSimMap.metrics().backgroundColor") == "#080B14"
     assert _run_javascript(window, "document.getElementById('map-status').textContent").startswith("8 wards · 1,906 roads · offline")
     assert window.map_widget.request_interceptor.blocked_requests == []
+    window.resize(window.minimumSize())
+    QTest.qWait(250)
+    assert _run_javascript(window, """
+        (() => {
+          const layers = document.querySelector('.layer-panel').getBoundingClientRect();
+          const camera = document.querySelector('.camera-panel').getBoundingClientRect();
+          const search = document.querySelector('.search-box').getBoundingClientRect();
+          return layers.right <= search.left && camera.bottom <= search.top &&
+            search.right <= innerWidth && layers.bottom <= innerHeight;
+        })()
+    """) is True
+    assert window.map_widget.web_view.page() is page
 
 
 def test_map_search_inspector_selection_and_layer_reset(window):
@@ -214,6 +458,7 @@ def test_map_search_inspector_selection_and_layer_reset(window):
         pytest.skip("MapLibre WebGL rendering needs a native Qt graphical platform")
     _wait_for_map(window)
     page = window.map_widget.web_view.page()
+    initial_zoom = _run_javascript(window, "window.UrbanSimMap.metrics().zoom")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         if _run_javascript(window, "window.UrbanSimMap.metrics().bridgeReady"):
@@ -238,6 +483,21 @@ def test_map_search_inspector_selection_and_layer_reset(window):
     assert window._selected_feature["layer"] == "wards"
     assert window._selected_feature["feature_id"] == "ward:1"
     assert _run_javascript(window, "window.UrbanSimMap.metrics().selectedFeature.featureId") == "ward:1"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if _run_javascript(window, "window.UrbanSimMap.metrics().zoom") > initial_zoom + 0.1:
+            break
+        QTest.qWait(50)
+    assert _run_javascript(window, "window.UrbanSimMap.metrics().zoom") > initial_zoom + 0.1
+    labels = {label.text() for label in window.infrastructure.findChildren(QLabel)}
+    assert {"26,615", "Google Open Buildings v3", "WARD COVERAGE"} <= labels
+    window.resize(window.minimumSize())
+    window._navigation_buttons["Infrastructure"].click()
+    QApplication.processEvents()
+    scroll = window.infrastructure.findChild(QScrollArea, "PanelScroll")
+    assert scroll.verticalScrollBar().maximum() > 0
+    assert scroll.horizontalScrollBar().maximum() == 0
+    window._navigation_buttons["Overview"].click()
 
     _run_javascript(window, "(()=>{document.getElementById('landuse-toggle').checked=true;document.getElementById('landuse-toggle').dispatchEvent(new Event('change'));document.getElementById('reset-layers').click();return true})()")
     visible = json.loads(_run_javascript(window, "JSON.stringify(window.UrbanSimMap.metrics().visibleLayers)"))
@@ -270,11 +530,19 @@ def test_map_search_inspector_selection_and_layer_reset(window):
         assert visible[layer] is enabled
 
     _run_javascript(window, "document.getElementById('topdown-camera').click()")
-    QTest.qWait(550)
-    assert float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch")) < 1
+    deadline = time.monotonic() + 3
+    pitch = float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch"))
+    while time.monotonic() < deadline and pitch >= 1:
+        QTest.qWait(50)
+        pitch = float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch"))
+    assert pitch < 1
     _run_javascript(window, "document.getElementById('hybrid-camera').click()")
-    QTest.qWait(550)
-    assert float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch")) > 40
+    deadline = time.monotonic() + 3
+    pitch = float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch"))
+    while time.monotonic() < deadline and pitch <= 40:
+        QTest.qWait(50)
+        pitch = float(_run_javascript(window, "window.UrbanSimMap.metrics().pitch"))
+    assert pitch > 40
 
     assert _run_javascript(window, "window.UrbanSimMap.metrics().buildingRenderMs") in (None, "")
     _run_javascript(window, "(()=>{const e=document.getElementById('buildings-toggle');e.checked=true;e.dispatchEvent(new Event('change'));return true})()")
@@ -289,4 +557,10 @@ def test_map_search_inspector_selection_and_layer_reset(window):
         QTest.qWait(100)
     assert building_ms is not None
     assert building_ms < 15000
+    assert _run_javascript(window, "window.UrbanSimMap.metrics().schematicBuildingsVisible") is False
+    _run_javascript(window, "document.getElementById('extrusion-toggle').click()")
+    assert _run_javascript(window, "window.UrbanSimMap.metrics().schematicBuildingsVisible") is True
+    assert "not measured" in _run_javascript(window, "document.getElementById('extrusion-toggle').parentElement.textContent")
+    _run_javascript(window, "document.getElementById('extrusion-toggle').click()")
+    assert _run_javascript(window, "window.UrbanSimMap.metrics().schematicBuildingsVisible") is False
     assert window.map_widget.request_interceptor.blocked_requests == []

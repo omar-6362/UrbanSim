@@ -66,6 +66,14 @@ class GeoFeatureRepository:
 
         self.feature_count = sum(len(features) for features in self._features.values())
 
+    def ward_coverage(self) -> list[tuple[str, list[dict[str, str]]]]:
+        return [
+            (record["label"], [
+                item for item in record["attributes"] if item["label"] not in ("Name", "Ward ID")
+            ])
+            for record in self._features["wards"].values()
+        ]
+
     @staticmethod
     def _make_record(
         layer: str,
@@ -145,7 +153,7 @@ class GeoFeatureRepository:
             add("Footprint area", row.get("area_in_meters"), " m²")
             add("Source confidence", row.get("confidence"))
             source = "Google Open Buildings v3 footprint detected from 2023 imagery."
-            limitations = "A footprint does not establish a building's occupancy, use, height or floor count. No height is estimated in this view."
+            limitations = "The source records footprint outlines. Optional 3D uses procedural schematic heights. Measured height, floor count and occupancy are unavailable."
             search_terms = f"building {feature_id} {source_row} {row.get('full_plus_code', '')}"
 
         return {

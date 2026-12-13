@@ -6,7 +6,8 @@ integer units, kept separate from their rupee valuation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum
 from uuid import UUID
@@ -1045,6 +1046,27 @@ class EconomyState:
     interest_rounding_records: list[InterestRoundingRecord] = field(default_factory=list)
     government_tax_liabilities: dict[UUID, GovernmentTaxLiability] = field(default_factory=dict)
     government_actuals: dict[datetime, GovernmentMonthlyActual] = field(default_factory=dict)
+
+    def __deepcopy__(self, memo: dict) -> EconomyState:
+        # These hot collections contain only frozen records with immutable fields.
+        # Their containers remain private to each candidate and snapshot.
+        result = type(self).__new__(type(self))
+        memo[id(self)] = result
+        for descriptor in fields(self):
+            name = descriptor.name
+            value = getattr(self, name)
+            if name in {
+                "individuals", "households", "memberships", "firms", "products",
+                "vacancies", "employments", "inventory_units", "demand", "events",
+                "contributions", "behaviour_parameter_updates", "deposit_accounts",
+                "government_tax_liabilities",
+            }:
+                copied = value.copy()
+                memo[id(value)] = copied
+            else:
+                copied = deepcopy(value, memo)
+            setattr(result, name, copied)
+        return result
 
     def active_employments(self) -> tuple[Employment, ...]:
         return tuple(item for item in self.employments.values() if item.ended_at is None)

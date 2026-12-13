@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from dataclasses import replace
 from datetime import datetime
+from typing import Callable
 from uuid import UUID
 from urbansim.economy.initialization import stable_id
 from urbansim.economy.model import (
@@ -20,35 +21,37 @@ def submit_applications(
     state: EconomyState,
     choice_rng: random.Random,
     skill_preference_weight: int = 100,
+    *,
+    checkpoint: Callable[[str | None], None] | None = None,
 ) -> tuple[LaborApplication, ...]:
     """Apply individual reservation-wage and eligibility decision rules."""
     employed = {item.individual_id for item in state.active_employments()}
-    vacancies_by_worker: dict[UUID, list[tuple[Vacancy, tuple[int, int]]]] = {}
+    vacancies_by_skill: dict[str, list[tuple[Vacancy, tuple[int, int]]]] = {}
     for vacancy in sorted(state.vacancies.values(), key=lambda item: item.vacancy_id.int):
         if not vacancy.is_open:
             continue
         firm = state.firms[vacancy.firm_id]
-        for person_id, person in state.individuals.items():
-            if person_id in employed or person.status is not EmploymentStatus.UNEMPLOYED:
-                continue
-            if (person.skill_category != vacancy.required_skill
-                    or person.hours_available_per_month < vacancy.hours_per_month):
-                continue
-            preference = 100 if person.skill_category in firm.preferred_skills else 0
-            # Offer and firm preference influence the individual's selected
-            # application; reservation wage governs explicit acceptance.
-            score = (vacancy.wage_offer_paise, preference * skill_preference_weight)
-            vacancies_by_worker.setdefault(person_id, []).append((vacancy, score))
+        preference = 100 if vacancy.required_skill in firm.preferred_skills else 0
+        score = (vacancy.wage_offer_paise, preference * skill_preference_weight)
+        vacancies_by_skill.setdefault(vacancy.required_skill, []).append((vacancy, score))
 
     applications: list[LaborApplication] = []
-    for person_id, options in sorted(vacancies_by_worker.items(), key=lambda item: item[0].int):
-        best_preference = max(score for _, score in options)
-        best = sorted(
-            (vacancy for vacancy, score in options if score == best_preference),
-            key=lambda vacancy: vacancy.vacancy_id.int,
-        )
+    best_by_eligibility: dict[tuple[str, int], list[Vacancy]] = {}
+    for index, (person_id, person) in enumerate(sorted(state.individuals.items(), key=lambda item: item[0].int)):
+        if checkpoint and index % 256 == 0:
+            checkpoint(None)
+        if person_id in employed or person.status is not EmploymentStatus.UNEMPLOYED:
+            continue
+        key = (person.skill_category, person.hours_available_per_month)
+        if key not in best_by_eligibility:
+            options = [(vacancy, score) for vacancy, score in vacancies_by_skill.get(key[0], ())
+                       if vacancy.hours_per_month <= key[1]]
+            best_score = max((score for _, score in options), default=None)
+            best_by_eligibility[key] = [vacancy for vacancy, score in options if score == best_score]
+        best = best_by_eligibility[key]
+        if not best:
+            continue
         chosen = choice_rng.choice(best)
-        person = state.individuals[person_id]
         applications.append(LaborApplication(
             person_id, chosen.vacancy_id,
             chosen.wage_offer_paise >= person.reservation_wage_paise,

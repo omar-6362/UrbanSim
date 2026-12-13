@@ -72,7 +72,11 @@ class _MapDataWorker(QThread):
             from urbansim_app.feature_repository import GeoFeatureRepository
 
             spatial_data = load_south_study_area(DATA_ROOT)
+            if self.isInterruptionRequested():
+                return
             manifest = ensure_display_data(spatial_data)
+            if self.isInterruptionRequested():
+                return
             repository = GeoFeatureRepository(spatial_data)
             self.ready.emit((manifest, repository))
         except Exception as error:  # Surface data problems in the map instead of crashing the UI.
@@ -158,11 +162,14 @@ class MapWorkspace(QWidget):
 
     feature_selected = Signal(object)
     selection_cleared = Signal()
+    infrastructure_ready = Signal(object)
+    infrastructure_failed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("MapWorkspace")
         self._theme = "dark"
+        self._shutting_down = False
         self._worker: _MapDataWorker | None = None
         self._build_loading_surface()
         if QWebEngineView is None:
@@ -229,6 +236,8 @@ class MapWorkspace(QWidget):
         page.loadFinished.connect(self._on_page_loaded)
 
     def _on_data_ready(self, prepared: tuple) -> None:
+        if self._shutting_down:
+            return
         manifest, repository = prepared
         LOGGER.info(
             "M7.3 map repository ready: %s; cache build %.3fs",
@@ -242,8 +251,11 @@ class MapWorkspace(QWidget):
         self._web_view.page().setWebChannel(self._channel)
         self._stack.setCurrentWidget(self._web_view)
         self._web_view.setUrl(QUrl("urbansim://app/index.html"))
+        self.infrastructure_ready.emit((manifest["feature_counts"], repository.ward_coverage()))
 
     def _on_page_loaded(self, succeeded: bool) -> None:
+        if self._shutting_down:
+            return
         if not succeeded:
             self._show_error("MapLibre could not load the bundled offline map assets.")
             return
@@ -251,8 +263,17 @@ class MapWorkspace(QWidget):
         self.set_theme(self._theme)
 
     def _show_error(self, message: str) -> None:
+        if self._shutting_down:
+            return
+        if not hasattr(self, "_bridge"):
+            self.infrastructure_failed.emit(message)
         self._loading_label.setText(f"OFFLINE MAP UNAVAILABLE\n\n{message}\n\nSee the data placement steps in the desktop guide.")
         self._loading_label.setObjectName("MapError")
         self._loading_label.style().unpolish(self._loading_label)
         self._loading_label.style().polish(self._loading_label)
         self._stack.setCurrentWidget(self._loading_label)
+
+    def begin_shutdown(self) -> None:
+        self._shutting_down = True
+        if self._worker is not None:
+            self._worker.requestInterruption()

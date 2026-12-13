@@ -471,11 +471,13 @@ class Scheduler(Generic[State]):
                 raise SchedulerError("queued event timestamp precedes the current month")
         return self._process_due_events(through)
 
-    def run_month(self) -> MonthlyClose[State]:
+    def run_month(self, *, checkpoint: Callable[[str], None] | None = None) -> MonthlyClose[State]:
         if self._stage_index == 0:
             self._event_count = 0
         while self._stage_index < len(MONTHLY_PIPELINE):
             stage = MONTHLY_PIPELINE[self._stage_index]
+            if checkpoint:
+                checkpoint(stage.name.replace("_", " ").title())
             state_before = deepcopy(self.state)
             rng_before = deepcopy(dict(self.rngs.getstate()))
             queue_before = self.queue.events

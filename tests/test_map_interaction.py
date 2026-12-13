@@ -32,7 +32,8 @@ def test_repository_inspects_all_four_layers_and_states_building_limits(reposito
     assert ward and any(item["label"] == "Area from boundary geometry" for item in ward["attributes"])
     assert road and any(item["label"] == "Mapped geometry length" for item in road["attributes"])
     assert repository.inspect("landuse", landuse)["source"].startswith("OpenStreetMap")
-    assert building and "no height is estimated" in building["limitations"].casefold()
+    assert building and "schematic heights" in building["limitations"].casefold()
+    assert "measured height, floor count and occupancy are unavailable" in building["limitations"].casefold()
     assert "height" not in " ".join(item["label"].lower() for item in building["attributes"])
 
 
