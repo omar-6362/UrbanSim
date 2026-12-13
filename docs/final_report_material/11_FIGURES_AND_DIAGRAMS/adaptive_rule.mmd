@@ -1,0 +1,12 @@
+flowchart TD
+  Flag{Adaptation enabled?} -- No --> Ordinary[Ordinary individual decisions]
+  Flag -- Yes --> Prior[Read prior-month DemandRecord in UUID order]
+  Prior --> Check{Valid record, no targeted nonzero demand/financial shock, desired <= affordable, affordable > fulfilled?}
+  Check -- No --> Hold[Hold parameter]
+  Check -- Yes --> Bound[Reduce preferred_units_per_month by 1, bounded at minimum]
+  Bound --> Changed{Value changed?}
+  Changed -- No --> Hold
+  Changed -- Yes --> Audit[Commit parameter and audit record together; no Ledger post]
+  Audit --> Ordinary
+  Hold --> Ordinary
+  ML[Trained ML model: deferred by M5.3 NO-GO] -. absent .-> Flag

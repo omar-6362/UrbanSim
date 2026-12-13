@@ -1,0 +1,13 @@
+flowchart TD
+  Base[100 people, 10 firms, 5 positions, 12 months; adaptation off] --> Seed[Five matched seeds: 2026-2030]
+  Seed --> Pair[Four one-factor pairs per seed]
+  Pair --> Control[Baseline arm]
+  Pair --> Intervention[Intervention arm]
+  Control --> Check[Compare initial state, opening Ledger and RNG]
+  Intervention --> Check
+  Check --> Run[Run each arm for 12 months]
+  Run --> Close[Monthly demand/metrics and Ledger/inventory reconciliation]
+  Close --> PairFiles[Per-pair CSV + JSON checksum checkpoint]
+  PairFiles --> Resume[Validate checkpoints before optional reuse]
+  Resume --> Aggregate[Aggregate CSV, manifest and descriptive report]
+  Aggregate --> Limit[Synthetic descriptive results; no empirical policy inference]

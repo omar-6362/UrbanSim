@@ -1,0 +1,9 @@
+# Project positioning — Chapter 8 preparation
+
+UrbanSim is a college-scale **engineering and educational integration** of established agent-based economic simulation ideas, explicit monetary accounting, provisional offline GIS data, controlled synthetic experimentation and a native desktop interface. Its contribution is a readable, reproducible working system with traceable boundaries, not a demonstrated new economic theory, algorithm or empirically validated city forecast.
+
+The literature register `../03_LITERATURE_SURVEY/VERIFIED_REFERENCES.md` supplies context: agent-based and computational economics (R01–R02), integrated urban planning (R03), accounting coherence (R06), GIS quality/spatial ABM (R07–R08), bounded choice (R09), and simulation description/verification/reproducibility (R10–R12). These sources motivate decisions; citing them does **not** show that their full models or results were implemented. Waddell's published *UrbanSim* is a separate project sharing a name, not established software ancestry for this repository.
+
+The distinctive **combination in this repository** is the same seeded economy being inspectable through journals and monthly checks, paired M6 output, and a PySide6 desktop beside an offline four-layer Bengaluru GIS pilot. The integration is intentionally bounded: the GIS is contextual, the economy is synthetic, no production agents are geographically placed, M5 uses a rule rather than fitted ML, and M6 outcomes are model responses rather than city measurements. Stage 3/4 evidence registers and the original data manifest provide audit paths for those statements.
+
+Claims of algorithmic novelty, comprehensive stock-flow consistency, calibrated Bengaluru realism, policy forecasting, proven 10,000-person full-horizon scalability, or fresh-Windows offline acceptance cannot presently be substantiated. The report should frame the work as an auditable prototype and teaching artifact whose validation limits are explicit.

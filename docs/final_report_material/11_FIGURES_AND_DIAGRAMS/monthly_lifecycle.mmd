@@ -1,0 +1,18 @@
+flowchart TD
+  A[Validated config + seeded initialization] --> B[Open month: cash and inventory snapshots]
+  B --> C[INFORMATION_UPDATE]
+  C --> D[DECISIONS]
+  D --> E[SUBMISSION]
+  E --> F[VALIDATION]
+  F --> G[INTERACTIONS]
+  G --> H[SCHEDULED_EVENTS]
+  H --> I[SETTLEMENT]
+  I --> J[STATE_UPDATE]
+  J --> K[INVARIANTS]
+  K --> L[MONTHLY_CLOSE]
+  L --> M[Metrics + reconciliation + metadata]
+  M --> N{Configured horizon reached?}
+  N -- No --> B
+  N -- Yes --> O[Completed run]
+  C -. exception: restore scheduler stage state/RNG/queue .-> C
+  I -. monetary event: prepare + validate + atomic in-memory commit .-> I

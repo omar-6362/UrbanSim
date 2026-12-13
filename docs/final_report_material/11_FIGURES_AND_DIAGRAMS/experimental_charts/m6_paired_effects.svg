@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680">
+<rect width="1100" height="680" fill="white"/>
+<g font-family="Arial, sans-serif" fill="#172339">
+<text x="55" y="46" font-size="24" font-weight="bold">Original M6 paired effects across matched seeds</text>
+<text x="55" y="73" font-size="14">Intervention − baseline; synthetic 100-person economy, 12 months per arm</text>
+<text x="55" y="105" font-size="17" font-weight="bold">Demand: desired units (units)</text>
+<line x1="540" y1="121" x2="540" y2="213" stroke="#6a7888"/>
+<text x="315" y="141" font-size="13">Seed 2026</text>
+<rect x="540.00" y="130" width="300.00" height="14" fill="#087c99"/>
+<text x="848.00" y="141" font-size="13">+180</text>
+<text x="315" y="161" font-size="13">Seed 2027</text>
+<rect x="540.00" y="150" width="330.00" height="14" fill="#087c99"/>
+<text x="878.00" y="161" font-size="13">+198</text>
+<text x="315" y="181" font-size="13">Seed 2028</text>
+<rect x="540.00" y="170" width="285.00" height="14" fill="#087c99"/>
+<text x="833.00" y="181" font-size="13">+171</text>
+<text x="315" y="201" font-size="13">Seed 2029</text>
+<rect x="540.00" y="190" width="280.00" height="14" fill="#087c99"/>
+<text x="828.00" y="201" font-size="13">+168</text>
+<text x="315" y="221" font-size="13">Seed 2030</text>
+<rect x="540.00" y="210" width="310.00" height="14" fill="#087c99"/>
+<text x="858.00" y="221" font-size="13">+186</text>
+<text x="55" y="244" font-size="17" font-weight="bold">Production: firm units (units)</text>
+<line x1="540" y1="260" x2="540" y2="352" stroke="#6a7888"/>
+<text x="315" y="280" font-size="13">Seed 2026</text>
+<rect x="219.02" y="269" width="320.98" height="14" fill="#087c99"/>
+<text x="147.02" y="280" font-size="13">-534</text>
+<text x="315" y="300" font-size="13">Seed 2027</text>
+<rect x="244.86" y="289" width="295.14" height="14" fill="#087c99"/>
+<text x="172.86" y="300" font-size="13">-491</text>
+<text x="315" y="320" font-size="13">Seed 2028</text>
+<rect x="216.01" y="309" width="323.99" height="14" fill="#087c99"/>
+<text x="144.01" y="320" font-size="13">-539</text>
+<text x="315" y="340" font-size="13">Seed 2029</text>
+<rect x="210.00" y="329" width="330.00" height="14" fill="#087c99"/>
+<text x="138.00" y="340" font-size="13">-549</text>
+<text x="315" y="360" font-size="13">Seed 2030</text>
+<rect x="217.81" y="349" width="322.19" height="14" fill="#087c99"/>
+<text x="145.81" y="360" font-size="13">-536</text>
+<text x="55" y="383" font-size="17" font-weight="bold">Finance: affordable units (units)</text>
+<line x1="540" y1="399" x2="540" y2="491" stroke="#6a7888"/>
+<text x="315" y="419" font-size="13">Seed 2026</text>
+<rect x="522.63" y="408" width="17.37" height="14" fill="#087c99"/>
+<text x="450.63" y="419" font-size="13">-1</text>
+<text x="315" y="439" font-size="13">Seed 2027</text>
+<rect x="210.00" y="428" width="330.00" height="14" fill="#087c99"/>
+<text x="138.00" y="439" font-size="13">-19</text>
+<text x="315" y="459" font-size="13">Seed 2028</text>
+<rect x="470.53" y="448" width="69.47" height="14" fill="#087c99"/>
+<text x="398.53" y="459" font-size="13">-4</text>
+<text x="315" y="479" font-size="13">Seed 2029</text>
+<rect x="487.89" y="468" width="52.11" height="14" fill="#087c99"/>
+<text x="415.89" y="479" font-size="13">-3</text>
+<text x="315" y="499" font-size="13">Seed 2030</text>
+<rect x="244.74" y="488" width="295.26" height="14" fill="#087c99"/>
+<text x="172.74" y="499" font-size="13">-17</text>
+<text x="55" y="522" font-size="17" font-weight="bold">Wage tax: assessed (paise)</text>
+<line x1="540" y1="538" x2="540" y2="630" stroke="#6a7888"/>
+<text x="315" y="558" font-size="13">Seed 2026</text>
+<rect x="540.00" y="547" width="320.14" height="14" fill="#087c99"/>
+<text x="868.14" y="558" font-size="13">+4,870,000</text>
+<text x="315" y="578" font-size="13">Seed 2027</text>
+<rect x="540.00" y="567" width="288.59" height="14" fill="#087c99"/>
+<text x="836.59" y="578" font-size="13">+4,390,000</text>
+<text x="315" y="598" font-size="13">Seed 2028</text>
+<rect x="540.00" y="587" width="327.37" height="14" fill="#087c99"/>
+<text x="875.37" y="598" font-size="13">+4,980,000</text>
+<text x="315" y="618" font-size="13">Seed 2029</text>
+<rect x="540.00" y="607" width="330.00" height="14" fill="#087c99"/>
+<text x="878.00" y="618" font-size="13">+5,020,000</text>
+<text x="315" y="638" font-size="13">Seed 2030</text>
+<rect x="540.00" y="627" width="326.71" height="14" fill="#087c99"/>
+<text x="874.71" y="638" font-size="13">+4,970,000</text>
+<text x="55" y="663" font-size="12">Source: data/processed/m6/default_scale_five_seed/m6_per_seed_paired_differences.csv. Separate scales per panel.</text>
+</g></svg>

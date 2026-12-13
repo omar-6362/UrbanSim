@@ -1,0 +1,18 @@
+flowchart LR
+  People[Individuals: skill, wage threshold, preferred goods] -->|applications| Match[Labor matching]
+  Firms[Firms: vacancies, capacity, cash] -->|offers| Match
+  Match --> Jobs[Employment records]
+  Jobs -->|labor hours| Prod[Production]
+  Prod -->|physical units| Stock[Firm inventory]
+  People -->|desired units and spendable resources| Demand[Demand and affordability]
+  Stock --> Sales[Sales allocation]
+  Demand --> Sales
+  Firms -->|wages in paise| Money[Balanced Ledger transactions]
+  Sales -->|purchases in paise| Money
+  People -->|explicit contributions| Households[Household shared expenses]
+  Bank[Optional banking] <--> Money
+  Gov[Optional government] <--> Money
+  Trade[Optional external trade] <--> Stock
+  Trade <--> Money
+  Shock[Configured synthetic shocks] -. demand/supply/availability inputs .-> Demand
+  Shock -. supply constraint .-> Prod

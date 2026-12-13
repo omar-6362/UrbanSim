@@ -1,0 +1,16 @@
+flowchart LR
+  Ward[Provisional repaired ward reference] --> Select[Eight South wards: IDs 1-6, 46, 47]
+  OSM[OSM roads and land use] --> Prepare[Clip/project to EPSG:32643]
+  Google[Google Open Buildings footprints] --> Prepare
+  Select --> Prepare
+  Prepare --> GIS[Prepared GeoJSON and GPKG]
+  OSM --> Graph[Undirected topology + directed one-way graph]
+  World[ESA WorldCover 2021] --> Indicator[Ward indicator preparation]
+  KS[KSRSAC optional source; reuse unresolved] --> Indicator
+  GIS --> Indicator
+  GIS --> Loader[SpatialData loader]
+  Graph --> Loader
+  Indicator --> Loader
+  Loader --> Map[Offline GIS display and feature inspection]
+  Loader -. explicit validated UUID association only .-> Refs[In-memory location registry]
+  Refs -. zero production assignments .-> Agents[Economic agents]

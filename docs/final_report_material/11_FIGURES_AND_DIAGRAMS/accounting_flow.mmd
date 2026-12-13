@@ -1,0 +1,12 @@
+flowchart TD
+  Rule[Economic rule proposes event] --> Prep[Pure state candidate in StateCell]
+  Prep --> Validate[Validate event, account IDs, limits and optional journal]
+  Validate --> Decision{Valid?}
+  Decision -- No --> Reject[Reject or fail before commit; live state unchanged]
+  Decision -- Yes --> Journal[Balanced immutable JournalTransaction in integer paise]
+  Journal --> Commit[Process-local coordinated Ledger post + state replacement]
+  Commit --> Index[Derived balance index]
+  Commit --> History[Stored posted journals]
+  History --> Reconcile[Independent journal re-sum and monthly invariant checks]
+  Index --> Reconcile
+  Note[No crash-safe or distributed transaction guarantee] -. boundary .-> Commit
