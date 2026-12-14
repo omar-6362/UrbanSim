@@ -8,6 +8,7 @@ from fractions import Fraction
 from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timedelta
+from sys import intern
 from typing import Callable
 from uuid import UUID
 
@@ -24,6 +25,9 @@ from urbansim.economy.banking import (
 )
 from urbansim.economy.initialization import InitialEconomy, initialize_economy, stable_id
 from urbansim.economy.labour import apply_match, match_applications, submit_applications
+from urbansim.geography.population import (
+    AllocationConfig, PublishedWardSummary, Ward, allocate_wards, eligible_firms_by_person, publish_ward_summary,
+)
 from urbansim.economy.market import SalePlan, apply_sale, form_demand, plan_sales
 from urbansim.economy.metrics import MonthlyMetrics, build_monthly_metrics
 from urbansim.economy.government import assessment_transaction, collection_transaction, update_liability, wage_tax_paise
@@ -115,125 +119,132 @@ class SimulationRun:
 
 def _snapshot_projection(state: EconomyState) -> dict[str, object]:
     """Produce a primitive-only projection for scheduler's recursive freezer."""
+    # Retained stages repeatedly contain the same immutable identifiers and dates.
+    def id_text(identifier: UUID) -> str:
+        return intern(str(identifier))
+
+    def date_text(timestamp: datetime) -> str:
+        return intern(timestamp.isoformat())
+
     def provenance(item) -> tuple[int, str, str] | None:
         value = item.provenance
         return None if value is None else (value.seed, value.config_version, value.source)
 
     projection: dict[str, object] = {
         "individuals": tuple(sorted(
-            (str(key), item.skill_category, item.productivity_permille,
+            (id_text(key), item.skill_category, item.productivity_permille,
              item.reservation_wage_paise, item.hours_available_per_month,
-             item.preferred_units_per_month, str(item.cash_account_id),
-             str(item.wage_income_account_id), str(item.consumption_expense_account_id),
-             str(item.household_contribution_expense_account_id), item.status.value,
-             str(item.tax_payable_account_id) if item.tax_payable_account_id else None,
-             str(item.tax_expense_account_id) if item.tax_expense_account_id else None,
-             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
-             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
+             item.preferred_units_per_month, id_text(item.cash_account_id),
+             id_text(item.wage_income_account_id), id_text(item.consumption_expense_account_id),
+             id_text(item.household_contribution_expense_account_id), item.status.value,
+             id_text(item.tax_payable_account_id) if item.tax_payable_account_id else None,
+             id_text(item.tax_expense_account_id) if item.tax_expense_account_id else None,
+             id_text(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             id_text(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
             for key, item in state.individuals.items()
         )),
         "households": tuple(sorted(
-            (str(key), str(item.cash_account_id), str(item.contribution_income_account_id),
-             str(item.shared_expense_account_id),
-             str(item.transfer_income_account_id) if item.transfer_income_account_id else None,
-             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
-             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
+            (id_text(key), id_text(item.cash_account_id), id_text(item.contribution_income_account_id),
+             id_text(item.shared_expense_account_id),
+             id_text(item.transfer_income_account_id) if item.transfer_income_account_id else None,
+             id_text(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             id_text(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
              item.provenance.seed,
              item.provenance.config_version, item.provenance.source)
             for key, item in state.households.items()
         )),
         "memberships": tuple(sorted(
-            (str(item.household_id), str(item.individual_id), item.joined_at.isoformat(),
-             item.left_at.isoformat() if item.left_at else None,
+            (id_text(item.household_id), id_text(item.individual_id), date_text(item.joined_at),
+             date_text(item.left_at) if item.left_at else None,
              item.provenance.seed if item.provenance else None,
              item.provenance.config_version if item.provenance else None)
             for item in state.memberships.values()
         )),
         "firms": tuple(sorted(
-            (str(key), str(item.product_id), item.capacity_units_per_month,
+            (id_text(key), id_text(item.product_id), item.capacity_units_per_month,
              item.labour_hours_per_unit, item.wage_offer_paise,
-             str(item.cash_account_id), str(item.opening_equity_account_id),
-             str(item.wage_expense_account_id), str(item.sales_income_account_id),
-             str(item.procurement_income_account_id) if item.procurement_income_account_id else None,
-             str(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
-             str(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
+             id_text(item.cash_account_id), id_text(item.opening_equity_account_id),
+             id_text(item.wage_expense_account_id), id_text(item.sales_income_account_id),
+             id_text(item.procurement_income_account_id) if item.procurement_income_account_id else None,
+             id_text(item.government_debt_asset_account_id) if item.government_debt_asset_account_id else None,
+             id_text(item.government_debt_interest_income_account_id) if item.government_debt_interest_income_account_id else None,
              item.preferred_skills,
-             tuple((str(owner), share) for owner, share in item.ownership_shares_basis_points),
+             tuple((id_text(owner), share) for owner, share in item.ownership_shares_basis_points),
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
             for key, item in state.firms.items()
         )),
         "products": tuple(sorted(
-            (str(key), item.name, item.unit, item.price_paise,
+            (id_text(key), item.name, item.unit, item.price_paise,
              item.provenance.seed, item.provenance.config_version, item.provenance.source)
             for key, item in state.products.items()
         )),
         "price_history": tuple(sorted(
-            (month.isoformat(), str(product_id), record.nominal_price_paise,
+            (date_text(month), id_text(product_id), record.nominal_price_paise,
              record.demand_units, record.supply_units, record.real_price_basis_points)
             for month, records in state.price_history.items()
             for product_id, record in records.items()
         )),
         "vacancies": tuple(sorted(
-            (str(key), item.required_skill, item.is_open,
+            (id_text(key), item.required_skill, item.is_open,
              item.provenance.seed if item.provenance else None,
              item.provenance.config_version if item.provenance else None)
             for key, item in state.vacancies.items()
         )),
         "employments": tuple(sorted(
-            (str(item.individual_id), str(item.firm_id), item.wage_paise_per_month)
+            (id_text(item.individual_id), id_text(item.firm_id), item.wage_paise_per_month)
             for item in state.active_employments()
         )),
         "inventory": tuple(sorted(
-            (str(firm_id), str(product_id), quantity)
+            (id_text(firm_id), id_text(product_id), quantity)
             for (firm_id, product_id), quantity in state.inventory_units.items()
         )),
         "demand": tuple(sorted(
-            (str(key), str(item.product_id), item.month.isoformat(),
+            (id_text(key), id_text(item.product_id), date_text(item.month),
              item.desired_units, item.affordable_units, item.fulfilled_units)
             for key, item in state.demand.items()
         )),
         "behaviour_parameter_updates": tuple(sorted(
-            (str(item.individual_id), item.parameter_name,
-             item.observation_month.isoformat(), item.update_month.isoformat(),
+            (id_text(item.individual_id), item.parameter_name,
+             date_text(item.observation_month), date_text(item.update_month),
              item.previous_value, item.new_value, item.reason,
              item.desired_units, item.affordable_units, item.fulfilled_units,
              item.price_paise, item.minimum_value, item.maximum_value, item.rule_version)
             for item in state.behaviour_parameter_updates
         )),
         "contributions": tuple(sorted(
-            (str(item.household_id), str(item.individual_id), item.month.isoformat(), item.amount_paise)
+            (id_text(item.household_id), id_text(item.individual_id), date_text(item.month), item.amount_paise)
             for item in state.contributions
         )),
         "expense_arrangements": tuple(sorted(
-            (str(key), str(item.household_id), item.category,
-             tuple((str(share.individual_id), share.share_basis_points)
+            (id_text(key), id_text(item.household_id), item.category,
+             tuple((id_text(share.individual_id), share.share_basis_points)
                    for share in item.member_shares))
             for key, item in state.expense_arrangements.items()
         )),
         "economic_events": tuple(sorted(
-            (str(item.event_id), item.event_type, item.month.isoformat(),
-             tuple(str(identifier) for identifier in item.entity_ids),
+            (id_text(item.event_id), item.event_type, date_text(item.month),
+             tuple(id_text(identifier) for identifier in item.entity_ids),
              item.quantity_units, item.amount_paise,
-             str(item.transaction_id) if item.transaction_id else None)
+             id_text(item.transaction_id) if item.transaction_id else None)
             for item in state.events
         )),
         "external_trade_records": tuple(sorted(
-            (str(item.event_id), item.month.isoformat(), item.direction.value,
-             str(item.product_id), item.domestic_unit_price_paise, item.quantity_units,
-             tuple((str(firm_id), quantity) for firm_id, quantity in item.firm_quantities),
+            (id_text(item.event_id), date_text(item.month), item.direction.value,
+             id_text(item.product_id), item.domestic_unit_price_paise, item.quantity_units,
+             tuple((id_text(firm_id), quantity) for firm_id, quantity in item.firm_quantities),
              item.foreign_currency_code, item.foreign_minor_units_per_unit,
              item.external_unit_price_foreign_minor, item.foreign_value_minor,
              item.exchange_rate_paise_per_foreign_unit_numerator,
              item.exchange_rate_paise_per_foreign_unit_denominator,
-             item.exchange_rate_source, item.exchange_rate_at.isoformat(),
+             item.exchange_rate_source, date_text(item.exchange_rate_at),
              item.converted_value_paise, item.rounding_difference_numerator,
              item.conversion_denominator, item.rounding_method)
             for item in state.external_trade_records
         )),
         "shock_applications": tuple(sorted(
-            (str(item.shock_id), item.kind.value, item.month.isoformat(),
-             item.magnitude_basis_points, tuple(str(target) for target in item.target_ids),
+            (id_text(item.shock_id), item.kind.value, date_text(item.month),
+             item.magnitude_basis_points, tuple(id_text(target) for target in item.target_ids),
              item.affected_entity_count)
             for item in state.shock_applications
         )),
@@ -243,48 +254,48 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
             or state.opening_balances or state.loans or state.interest_rounding_records):
         projection["m3_financial_records"] = {
             "bank": None if state.bank is None else (
-                str(state.bank.bank_id), str(state.bank.reserve_asset_account_id),
-                str(state.bank.loan_asset_account_id), str(state.bank.equity_account_id),
-                str(state.bank.interest_receivable_account_id)
+                id_text(state.bank.bank_id), id_text(state.bank.reserve_asset_account_id),
+                id_text(state.bank.loan_asset_account_id), id_text(state.bank.equity_account_id),
+                id_text(state.bank.interest_receivable_account_id)
                 if state.bank.interest_receivable_account_id else None,
-                str(state.bank.interest_income_account_id)
+                id_text(state.bank.interest_income_account_id)
                 if state.bank.interest_income_account_id else None,
-                str(state.bank.government_debt_asset_account_id)
+                id_text(state.bank.government_debt_asset_account_id)
                 if state.bank.government_debt_asset_account_id else None,
-                str(state.bank.government_debt_interest_income_account_id)
+                id_text(state.bank.government_debt_interest_income_account_id)
                 if state.bank.government_debt_interest_income_account_id else None,
                 provenance(state.bank),
             ),
             "deposits": tuple(sorted(
-                (str(key), str(item.bank_id), item.depositor.party_type.value,
-                 str(item.depositor.party_id), str(item.depositor_asset_account_id),
-                 str(item.bank_liability_account_id), provenance(item))
+                (id_text(key), id_text(item.bank_id), item.depositor.party_type.value,
+                 id_text(item.depositor.party_id), id_text(item.depositor_asset_account_id),
+                 id_text(item.bank_liability_account_id), provenance(item))
                 for key, item in state.deposit_accounts.items()
             )),
             "government": None if state.government is None else (
-                str(state.government.government_id), str(state.government.treasury_deposit_id),
-                str(state.government.wage_tax_income_account_id),
-                str(state.government.purchases_expense_account_id),
-                str(state.government.transfers_expense_account_id),
-                str(state.government.debt_liability_account_id),
-                str(state.government.interest_expense_account_id),
-                str(state.government.cash_account_id) if state.government.cash_account_id else None,
-                str(state.government.tax_receivable_account_id) if state.government.tax_receivable_account_id else None,
+                id_text(state.government.government_id), id_text(state.government.treasury_deposit_id),
+                id_text(state.government.wage_tax_income_account_id),
+                id_text(state.government.purchases_expense_account_id),
+                id_text(state.government.transfers_expense_account_id),
+                id_text(state.government.debt_liability_account_id),
+                id_text(state.government.interest_expense_account_id),
+                id_text(state.government.cash_account_id) if state.government.cash_account_id else None,
+                id_text(state.government.tax_receivable_account_id) if state.government.tax_receivable_account_id else None,
                 provenance(state.government),
             ),
             "debt_holdings": tuple(sorted(
-                (str(key), str(item.government_id), item.holder.party_type.value,
-                 str(item.holder.party_id), str(item.holder_asset_account_id),
-                 str(item.government_liability_account_id), item.principal_issued_paise,
+                (id_text(key), id_text(item.government_id), item.holder.party_type.value,
+                 id_text(item.holder.party_id), id_text(item.holder_asset_account_id),
+                 id_text(item.government_liability_account_id), item.principal_issued_paise,
                  item.debt_repaid_paise, provenance(item))
                 for key, item in state.government_debt_holdings.items()
             )),
             "government_tax_liabilities": tuple(sorted(
-                (str(key), item.assessed_paise, item.collected_paise)
+                (id_text(key), item.assessed_paise, item.collected_paise)
                 for key, item in state.government_tax_liabilities.items()
             )),
             "government_actuals": tuple(sorted(
-                (month.isoformat(), actual.tax_assessed_paise, actual.tax_collected_paise,
+                (date_text(month), actual.tax_assessed_paise, actual.tax_collected_paise,
                  actual.purchases_paise, actual.transfers_paise, actual.borrowing_paise,
                  actual.principal_repaid_paise, actual.interest_paid_paise,
                  actual.fiscal_balance_paise, actual.opening_debt_paise,
@@ -293,35 +304,35 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
             )),
             "external_sector": (
                 None if state.external_sector is None
-                else (str(state.external_sector.external_sector_id),
-                      tuple(str(account_id) for account_id in state.external_sector.account_ids),
+                else (id_text(state.external_sector.external_sector_id),
+                      tuple(id_text(account_id) for account_id in state.external_sector.account_ids),
                       state.external_sector.settlement_currency_code,
                       state.external_sector.settlement_position_foreign_minor,
                       provenance(state.external_sector))
             ),
             "opening_balances": tuple(sorted(
-                (str(item.transaction_id), str(item.account_id), item.amount_paise)
+                (id_text(item.transaction_id), id_text(item.account_id), item.amount_paise)
                 for item in state.opening_balances
             )),
             "firm_loan_accounts": tuple(sorted(
-                (str(firm_id), str(item.loan_liability_account_id),
-                 str(item.interest_payable_account_id), str(item.interest_expense_account_id))
+                (id_text(firm_id), id_text(item.loan_liability_account_id),
+                 id_text(item.interest_payable_account_id), id_text(item.interest_expense_account_id))
                 for firm_id, item in state.firms.items()
                 if item.loan_liability_account_id is not None
             )),
             "loans": tuple(sorted(
-                (str(key), str(item.firm_id), item.original_principal_paise,
+                (id_text(key), id_text(item.firm_id), item.original_principal_paise,
                  item.principal_outstanding_paise, item.principal_arrears_paise,
                  item.accrued_interest_paise, item.interest_arrears_paise,
                  item.annual_interest_rate_basis_points, item.day_count_basis,
-                 tuple((installment.due_at.isoformat(), installment.principal_paise)
+                 tuple((date_text(installment.due_at), installment.principal_paise)
                        for installment in item.installments),
-                 item.next_installment_index, item.originated_at.isoformat(),
-                 item.last_accrued_at.isoformat(), item.missed_installments, item.status.value)
+                 item.next_installment_index, date_text(item.originated_at),
+                 date_text(item.last_accrued_at), item.missed_installments, item.status.value)
                 for key, item in state.loans.items()
             )),
             "interest_rounding": tuple(sorted(
-                (str(item.record_id), str(item.loan_id), item.accrued_at.isoformat(),
+                (id_text(item.record_id), id_text(item.loan_id), date_text(item.accrued_at),
                  item.unrounded_numerator, item.unrounded_denominator, item.rounded_paise,
                  item.rounding_difference_numerator, item.method)
                 for item in state.interest_rounding_records
@@ -353,6 +364,8 @@ class MinimalEconomySimulation:
         government_config: GovernmentConfig | None = None,
         external_trade_config: ExternalTradeConfig | None = None,
         shocks: tuple[ShockConfig, ...] = (),
+        spatial_config: AllocationConfig | None = None,
+        spatial_wards: tuple[Ward, ...] = (),
         report_phase: Callable[[str], None] | None = None,
     ) -> None:
         if not isinstance(include_m3_foundation, bool):
@@ -396,6 +409,10 @@ class MinimalEconomySimulation:
             banking_config=banking_config, wage_tax_enabled=self.wage_tax_rate_basis_points is not None,
             report_phase=report_phase,
         )
+        self._spatial_wards = tuple(sorted(spatial_wards, key=lambda ward: ward.ward_id))
+        self._spatial_allocation = (allocate_wards(self.initial.state, self._spatial_wards, spatial_config)
+                                    if spatial_config is not None else None)
+        self._ward_summaries: dict[datetime, PublishedWardSummary] = {}
         for shock in self.shock_configs:
             valid_targets = (set(self.initial.state.firms) if shock.kind is ShockKind.SUPPLY
                              else set(self.initial.state.individuals))
@@ -417,6 +434,15 @@ class MinimalEconomySimulation:
         self.scheduler.rngs.setstate(self.initial.rng_states)
         self._namespace = self.initial.run_namespace
         self._configuration_fingerprint = self._config_fingerprint(config)
+        if self._spatial_allocation is not None:
+            payload = json.dumps({
+                "config": asdict(self._spatial_allocation.config),
+                "method": self._spatial_allocation.method,
+                "wards": [asdict(ward) for ward in self._spatial_wards],
+            }, sort_keys=True)
+            self._configuration_fingerprint = hashlib.sha256(
+                f"{self._configuration_fingerprint}:spatial:{payload}".encode()
+            ).hexdigest()
         if self._m3_foundation_enabled:
             self._configuration_fingerprint = hashlib.sha256(
                 f"{self._configuration_fingerprint}:m3-foundation-v1".encode("utf-8")
@@ -502,6 +528,10 @@ class MinimalEconomySimulation:
     def closed_month(self, month: datetime) -> MonthlyClose[object] | None:
         """Retrieve an existing immutable close without copying run history."""
         return next((close for close in self._closes if close.month == month), None)
+
+    def published_ward_summary(self, month: datetime) -> PublishedWardSummary | None:
+        """Read the frozen summary for a completed month without using live state."""
+        return self._ward_summaries.get(month)
 
     @property
     def bank_position(self) -> BankPosition:
@@ -843,6 +873,11 @@ class MinimalEconomySimulation:
             failed_count + phase_failures, rejected_count, CONFIG_VERSION,
             self.external_trade_config,
         )
+        allocation = self._spatial_allocation
+        if allocation is not None:
+            self._ward_summaries[month] = publish_ward_summary(
+                final_state, month, self._spatial_wards, allocation,
+            )
         self._closes.append(close)
         self._metrics.append(metrics)
         return close, metrics
@@ -907,7 +942,7 @@ class MinimalEconomySimulation:
             except MonthCancelled:
                 raise
             except Exception as error:
-                self._phase_failures.append((self._active_month, name, str(error)))
+                self._phase_failures.append((self._active_month, name, str(error) or type(error).__name__))
                 return self.state_cell.value
         return guarded
 
@@ -939,7 +974,8 @@ class MinimalEconomySimulation:
                 EconomicEventStatus.FAILED_BEFORE_COMMIT,
             )
             self._attempts.append((event_id, month, status))
-            self._failures.append(EventFailure(event_id, event_type, month, status, str(error)))
+            self._failures.append(EventFailure(event_id, event_type, month, status,
+                                               str(error) or type(error).__name__))
             if remember_retry and status is EconomicEventStatus.FAILED_BEFORE_COMMIT:
                 self._retries[event_id] = _RetryRequest(
                     event_id, event_type, month, fingerprint, prepare, transaction, validate,
@@ -1086,9 +1122,13 @@ class MinimalEconomySimulation:
             for person_id, person in current.individuals.items()
         }
         # Agent-level application decisions are generated before matching.
+        allowed_firms = (eligible_firms_by_person(current, self._active_month, self._spatial_wards,
+                                                  self._spatial_allocation)
+                         if self._spatial_allocation is not None else None)
         self._applications = submit_applications(
             current, rngs.get("labour_matching"), self.config.skill_preference_weight,
             checkpoint=self._month_checkpoint,
+            eligible_firms=allowed_firms,
         )
         return current
 

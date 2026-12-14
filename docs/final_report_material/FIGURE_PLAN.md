@@ -1,4 +1,4 @@
-﻿# Figure and diagram plan â€” Stage 1
+# Figure and diagram plan â€” Stage 1
 
 Figures are candidates, not fabricated assets. For each eventual image record source commit, creator, software, date, input/configuration and an accurate caption. Existing presentation diagrams are historical and need status review before reuse.
 
@@ -15,7 +15,7 @@ Figures are candidates, not fabricated assets. For each eventual image record so
 | M6 paired experiment workflow | `src/urbansim/economy/experiments.py`; `data/processed/m6/default_scale_five_seed/m6_manifest.json` | Create later | Four treatments, matched seeds 2026â€“2030, 12 months/arm, checkpoints and descriptive differences. |
 | M6 outcome plots | `data/processed/m6/default_scale_five_seed/{m6_per_seed_paired_differences.csv,m6_monthly_paired_differences.csv}` | Create later from original output | Use actual five-seed values/ranges and units; avoid compact test chart as substitute. |
 | Legacy compact simulation chart | `UrbanSim_Presentation_Material/Diagrams_and_Visuals/Charts/compact_demo_metrics.png`; `compact_demo_metrics.csv` | Reuse only if clearly qualified | Historical compact demo, not default-scale M6 or target-scale v1.1. |
-| Desktop map, agents/households, configuration, experiments and infrastructure views | `src/urbansim_app/main_window.py`; `src/urbansim_app/dashboard_views.py`; `src/urbansim_app/map_widget.py` | Capture later | Real native Windows screenshots with theme, window size, commit and data/run state. Screenshot folder README is stale and contains no current image. |
+| Desktop map, agents/households, configuration, experiments and infrastructure views | `src/urbansim_app/main_window.py`; `src/urbansim_app/dashboard_views.py`; `src/urbansim_app/map_widget.py` | Capture later | Real native Windows screenshots with theme, window size, commit and data/run state. This Stage 1 assessment was superseded by the native captures in F13–F15. |
 | v1.1 performance chart | `docs/V1.1_INCREMENT_6.md` | Create later | Plot exact recorded first-month timings for 100/1,000/5,000/10,000 under stated 500-firm seed-2026 condition; distinguish complete engine month from GUI delivery. |
 
 `UrbanSim_Presentation_Material/Diagrams_and_Visuals/Screenshots/README.md` says no GUI exists; that reflects its older creation date, not current code. Do not reuse it as evidence of current desktop absence. No screenshot was created in Stage 1.
@@ -49,3 +49,8 @@ No new figures were needed for the Chapter 7–8 preparation matrices. When draf
 ## Stage 6 figure audit
 
 The 13 indexed artifact paths were checked for existence: seven Mermaid sources (F01–F07), F08 SVG and its rebuild script, and four PNG screenshots (F09–F12). F01–F07 remain **source only**; no renderer or visual legibility verification occurred. F08 is derived from the original archived M6 per-seed CSV, not a compact replacement. Missing map/layers/ward/extrusion and populated timeline/export visuals stay **Proposed** in `OUTSTANDING_EVIDENCE.md`. No Stage 6 image was created. The supplied 54-page sample confirms a list-of-figures/list-of-tables structure, but its subject-matter figures are not reused.
+
+
+## Current figure selection
+
+Use F13–F15 for current desktop evidence and F09–F12 only as qualified historical captures. F08 remains the report's original-data M6 plot. F16 explains published navigation and is editable source. Rendering and layout of Mermaid figures selected for the final document remain submission checks. [Figure index](11_FIGURES_AND_DIAGRAMS/figure_index.md)

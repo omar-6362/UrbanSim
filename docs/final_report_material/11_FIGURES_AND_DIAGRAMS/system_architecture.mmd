@@ -1,15 +1,16 @@
 flowchart LR
   Config[Validated synthetic EconomyConfig] --> Init[initialize_economy]
   Init --> Engine[MinimalEconomySimulation]
-  Engine --> Sched[MonthlyScheduler]
+  Engine --> Sched[Monthly Scheduler]
   Engine <--> Event[StateCell + EconomicEventTransaction]
   Event <--> Ledger[Ledger: posted journals]
   Engine --> Metrics[MonthlyMetrics]
   Metrics --> Worker[PySide6 SimulationWorker]
-  Worker --> Dash[Desktop dashboards and exports]
+  Worker --> Close[Published immutable closes]
+  Close --> Dash[Desktop selection, charts and scoped exports]
   M4[Prepared M4 GIS inputs] --> Spatial[SpatialData loader]
   Spatial --> Map[Offline MapLibre + feature inspector]
   Spatial -. explicit in-memory UUID references only .-> Refs[EntityLocationReference registry]
-  Refs -. no normal desktop assignment or economic effect .-> Engine
-  Exp[M6 paired experiment runner] --> Engine
-  Exp --> Saved[Original synthetic CSV/JSON checkpoints and summaries]
+  Exp[Separate experiment worker] --> Runs[Matched M5 and M6 engine runs]
+  Runs --> Saved[Completed M6 pair checkpoints and aggregate outputs]
+  Saved --> Dash

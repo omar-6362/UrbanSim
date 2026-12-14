@@ -13,6 +13,7 @@ from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from urbansim_app.dashboard_views import ConfigurationPanel, EconomicDashboard, ExperimentDashboard, InfrastructurePanel
-from urbansim_app.exports import json_text, save_export, simulation_export
+from urbansim_app.exports import json_text, save_export, simulation_export, ward_metrics
 from urbansim_app.data_paths import DATA_ROOT
 from urbansim_app.diagnostics import Check, DiagnosticsDialog, environment_checks
 from urbansim_app.map_widget import MapWorkspace, WEBENGINE_IMPORT_ERROR
@@ -63,6 +64,7 @@ class MainWindow(QMainWindow):
         self._theme: ThemeName = "dark"
         self._navigation_buttons: dict[str, QPushButton] = {}
         self._selected_feature: dict | None = None
+        self._selected_ward_summary = None
         self._simulation_history: list[MonthlySnapshot] = []
         self._simulation_config = None
         self._government_config = None
@@ -353,6 +355,27 @@ class MainWindow(QMainWindow):
         self.inspector_message.setWordWrap(True)
         card_layout.addWidget(self.inspector_message)
 
+        self.ward_inspection = QWidget()
+        ward_layout = QVBoxLayout(self.ward_inspection)
+        ward_layout.setContentsMargins(0, 0, 0, 0)
+        self.ward_readout = QLabel()
+        self.ward_readout.setWordWrap(True)
+        self.ward_readout.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        ward_layout.addWidget(self.ward_readout)
+        self.ward_compare = QComboBox()
+        self.ward_compare.setAccessibleName("Compare selected ward with another ward")
+        self.ward_compare.currentIndexChanged.connect(self._refresh_ward_inspection)
+        ward_layout.addWidget(self.ward_compare)
+        self.ward_entity_buttons = []
+        for label, page in (("View ward people and households", "Agents and households"),
+                            ("View ward firms", "Businesses and institutions")):
+            button = QPushButton(label)
+            button.clicked.connect(partial(self._inspect_ward_entities, page))
+            ward_layout.addWidget(button)
+            self.ward_entity_buttons.append(button)
+        self.ward_inspection.hide()
+        card_layout.addWidget(self.ward_inspection)
+
         self.inspector_attributes = QWidget()
         self.inspector_attributes_layout = QVBoxLayout(self.inspector_attributes)
         self.inspector_attributes_layout.setContentsMargins(0, 5, 0, 2)
@@ -484,6 +507,14 @@ class MainWindow(QMainWindow):
         can_advance = selected and index < count - 1
         self.next_month_button.setEnabled(can_advance)
         self.latest_month_button.setEnabled(can_advance)
+        summary = self._simulation_history[index].ward_summary if selected else None
+        if summary is not self._selected_ward_summary:
+            self._selected_ward_summary = summary
+            self.map_widget.set_ward_summary({
+                "month": summary.month.strftime("%b %Y"),
+                "wards": [ward_metrics(ward) for ward in summary.wards],
+            } if summary is not None else None)
+            self._update_ward_comparison()
         if not selected:
             self.history_label.setText("Published history appears after the first monthly close.")
             return
@@ -526,6 +557,7 @@ class MainWindow(QMainWindow):
         self._simulation_worker.failure_details.connect(self.dashboard.set_failure_details)
         self._simulation_worker.detail_ready.connect(self.dashboard.show_entity_detail)
         self.dashboard.detail_requested.connect(self._request_entity_detail)
+        self.dashboard.ward_requested.connect(self._locate_entity_ward)
         self._simulation_thread.start()
 
     def _initialize_simulation(self, config, government_config, modules=RunModules()) -> None:
@@ -639,6 +671,14 @@ class MainWindow(QMainWindow):
             self.dashboard.show_entity_detail(request, "Inspect relationships after a completed step or at a safe month boundary.")
         else:
             self._simulation_worker.detail_requested.emit(request)
+
+    def _locate_entity_ward(self, ward_id: int) -> None:
+        self._navigation_buttons["Overview"].click()
+        self.map_widget.focus_ward(ward_id, self._ward_focus_finished)
+
+    def _ward_focus_finished(self, selected: bool) -> None:
+        if not selected and not self._shutting_down:
+            self.statusBar().showMessage("The ward map is unavailable or still loading. Try again when it is ready.", 5000)
 
     def _export_history(self) -> None:
         self._export_simulation(selected_month=False)
@@ -926,6 +966,7 @@ class MainWindow(QMainWindow):
     def _workers_running(self) -> bool:
         map_worker = self.map_widget._worker
         return (self._simulation_thread.isRunning() or (map_worker is not None and map_worker.isRunning())
+                or self.map_widget.web_view is not None
                 or self._diagnostic_future is not None
                 or self._pending_export is not None or self.experiment_dashboard.controls.worker is not None)
 
@@ -980,7 +1021,7 @@ class MainWindow(QMainWindow):
         self.workspace_title.setText(title)
         if page is self.map_widget:
             self.map_status.setText("OFFLINE MAP · M4 PILOT")
-            self.map_status.setToolTip("Source geography is independent of the selected simulation month.")
+            self.map_status.setToolTip("Synthetic ward overlays follow the selected published close.")
         elif page is self.infrastructure:
             self.map_status.setText("M4 SOURCE COVERAGE")
             self.map_status.setToolTip("Source geography is independent of the selected simulation month.")
@@ -1006,6 +1047,7 @@ class MainWindow(QMainWindow):
     def _show_feature_details(self, details: dict) -> None:
         """Render only the validated, one-feature record returned by Python."""
         self._selected_feature = details
+        self._update_ward_comparison()
         self.infrastructure.set_feature_anchor(details)
         self.inspector_icon.hide()
         self.inspector_title.setText(str(details.get("label") or "Selected map feature"))
@@ -1036,6 +1078,7 @@ class MainWindow(QMainWindow):
 
     def _clear_feature_details(self) -> None:
         self._selected_feature = None
+        self._update_ward_comparison()
         self.inspector_icon.show()
         self.inspector_title.setText("Nothing selected")
         self.inspector_message.setText(
@@ -1051,6 +1094,55 @@ class MainWindow(QMainWindow):
         self.inspector_limitations_heading.hide()
         self.inspector_limitations_label.hide()
         self.inspector_clear_button.setEnabled(False)
+
+    def _update_ward_comparison(self) -> None:
+        ward_id = (self._selected_feature or {}).get("ward_id")
+        summary = self._selected_ward_summary
+        previous = self.ward_compare.currentData()
+        with QSignalBlocker(self.ward_compare):
+            self.ward_compare.clear()
+            self.ward_compare.addItem("Compare with another ward", None)
+            if summary is not None and ward_id is not None:
+                for ward in summary.wards:
+                    if ward.ward_id != ward_id:
+                        self.ward_compare.addItem(f"Ward {ward.ward_id}", ward.ward_id)
+            self.ward_compare.setCurrentIndex(max(0, self.ward_compare.findData(previous)))
+        self._refresh_ward_inspection()
+
+    def _refresh_ward_inspection(self) -> None:
+        ward_id = (self._selected_feature or {}).get("ward_id")
+        self.ward_inspection.setVisible(ward_id is not None)
+        summary = self._selected_ward_summary
+        wards = {row.ward_id: row for row in summary.wards} if summary else {}
+        selected = wards.get(ward_id)
+        self.ward_compare.setVisible(selected is not None and self.ward_compare.count() > 1)
+        for button in self.ward_entity_buttons:
+            button.setVisible(selected is not None and summary.membership is not None)
+        if selected is None:
+            self.ward_readout.setText("No published synthetic ward results for this selection.")
+            return
+        other = wards.get(self.ward_compare.currentData())
+        lines = [f"SYNTHETIC WARD RESULTS · {summary.month:%b %Y}"]
+        if other is not None:
+            lines.append(f"Ward {ward_id} / Ward {other.ward_id}")
+        for label, field in (
+            ("People", "individuals"), ("Households", "households"), ("Firms", "firms"),
+            ("Employed residents", "employed_residents"), ("Workplace jobs", "workplace_jobs"),
+            ("Open positions", "open_positions"), ("People/km²", "population_per_km2"),
+            ("Firms/km²", "firms_per_km2"),
+        ):
+            values = [getattr(row, field) for row in (selected, other) if row is not None]
+            formatted = [f"{value:,}" if isinstance(value, int) else
+                         f"{value:,.1f}" if value is not None else "Unavailable" for value in values]
+            lines.append(f"{label}  {' / '.join(formatted)}")
+        lines.append("Ward membership only. Precise historical entity positions are unavailable.")
+        self.ward_readout.setText("\n".join(lines))
+
+    def _inspect_ward_entities(self, page: str) -> None:
+        ward_id = (self._selected_feature or {}).get("ward_id")
+        if ward_id is not None:
+            self.dashboard.select_entity_ward(ward_id)
+            self._navigation_buttons[page].click()
 
     def _clear_inspector_rows(self) -> None:
         while self.inspector_attributes_layout.count():

@@ -1,5 +1,7 @@
 # Capability to desktop interface matrix
 
+This matrix records the v1.2 baseline. v1.3 adds opt-in synthetic ward totals in historical dashboard and JSON views, plus an optional ward-anchor constraint on labour eligibility. The offline geographic layers still represent fixed M4 source data. See the [v1.3 implementation and configuration record](../V1_3_GEOSPATIAL_INTELLIGENCE.md).
+
 See [backend inventory](BACKEND_CAPABILITY_INVENTORY.md) for status and tests. Columns **C / O / V / I** mean configurable, operational, observable and inspectable. **Y** means supported, **P** means limited, **—** means absent or inapplicable. An automatic engine stage can be operational without a dedicated button. A status message about a missing capability does not count as access. **Adequate** means meaningful current coverage, **Partial** means a useful integration exists with a remaining gap, and **Inaccessible** means no usable desktop path for that capability. Dedicated diagnostic, archive and execution rows intentionally represent different workflows.
 
 | ID | Capability | C/O/V/I | Grade | Existing screen and data path | Decision / gap |
@@ -58,3 +60,5 @@ All 32 areas retain their Phase 4 grades. The five inaccessible desktop paths ha
 | B32 | Manifest SHA-256, diagnostics and native standalone offline smoke. The clean-guest check and the cause of Windows diagnostic `0x8001010d` remain open. |
 
 See the [v1.2 closeout](V1_2_CLOSEOUT.md) for tested configurations, run horizons and release acceptance limits.
+
+For current B20–B21 status, see the [v1.3 desktop spatial integration record](../V1_3_GEOSPATIAL_INTELLIGENCE.md). The desktop now supports synthetic ward membership, ward aggregates and filtered inspection of published closes. Point-level agent locations remain unavailable. The grades above record v1.2 acceptance.

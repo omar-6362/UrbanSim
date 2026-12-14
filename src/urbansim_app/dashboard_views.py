@@ -162,6 +162,7 @@ class EntityRows(QAbstractTableModel):
         self.status = {}
         self._filter = ""
         self._filtered = None
+        self._ward_ids = None
 
     def rowCount(self, parent=None) -> int:
         if parent is not None and parent.isValid():
@@ -196,14 +197,15 @@ class EntityRows(QAbstractTableModel):
         return None
 
     def _apply_filter(self) -> None:
-        if not self._filter:
+        if not self._filter and self._ward_ids is None:
             self._filtered = None
             return
         uuid_field = self.fields[0]
         self._filtered = tuple(
             row for row in self.rows
-            if self._filter in str(getattr(row, uuid_field))
-            or self._filter == self.status.get(str(getattr(row, uuid_field)), "").casefold()
+            if (self._ward_ids is None or getattr(row, uuid_field) in self._ward_ids)
+            and (self._filter in str(getattr(row, uuid_field))
+                 or self._filter == self.status.get(str(getattr(row, uuid_field)), "").casefold())
         )
 
     def set_filter(self, query: str) -> None:
@@ -214,10 +216,11 @@ class EntityRows(QAbstractTableModel):
             self._apply_filter()
             self.endResetModel()
 
-    def set_rows(self, rows, status=()) -> None:
+    def set_rows(self, rows, status=(), *, ward_ids=None) -> None:
         self.beginResetModel()
         self.rows = rows
         self.status = dict(status)
+        self._ward_ids = ward_ids
         self._apply_filter()
         self.endResetModel()
 
@@ -356,7 +359,7 @@ class ConfigurationPanel(QWidget):
 
         self.scenarios = ScenarioFields()
         advanced.addWidget(self.scenarios)
-        for form in (self.scenarios.bank, self.scenarios.trade, self.scenarios.fiscal):
+        for form in (self.scenarios.bank, self.scenarios.trade, self.scenarios.fiscal, self.scenarios.spatial):
             form.watch(self._validate_draft)
         self.scenarios.adaptation.toggled.connect(self._validate_draft)
         self.scenarios.shocks.textChanged.connect(self._validate_draft)
@@ -732,6 +735,7 @@ class EconomicDashboard(QWidget):
     """Historical view over immutable MonthlyMetrics projections."""
 
     detail_requested = Signal(object)
+    ward_requested = Signal(int)
 
     _TREND_LABELS = (
         "Production (units)",
@@ -816,6 +820,19 @@ class EconomicDashboard(QWidget):
         self.entity_filter.setClearButtonEnabled(True)
         self.entity_filter.textChanged.connect(self._filter_entities)
         layout.addWidget(self.entity_filter)
+        self.entity_ward = QComboBox()
+        self.entity_ward.setAccessibleName("Filter entity tables by ward")
+        self.entity_ward.addItem("All wards", None)
+        self.entity_ward.currentIndexChanged.connect(self._filter_ward_entities)
+        layout.addWidget(self.entity_ward)
+        self.entity_ward_notice = self._readout()
+        layout.addWidget(self.entity_ward_notice)
+        self.locate_entity_ward = QPushButton("Show selected entity’s ward on map")
+        self.locate_entity_ward.clicked.connect(self._locate_selected_ward)
+        self.locate_entity_ward.hide()
+        layout.addWidget(self.locate_entity_ward)
+        self.entity_ward.hide()
+        self.entity_ward_notice.hide()
         self.market_table = _table(("Product", "Affordable demand · units", "Fulfilled · units", "Unmet · units",
                                     "Nominal price · INR/unit", "Real price · % of reference", "Desired · units",
                                     "Supply observed for next price · units"))
@@ -874,6 +891,9 @@ class EconomicDashboard(QWidget):
         self.tabs.addTab(finance_page, "Government and finance")
         self.scenario_results = self._readout()
         layout.addWidget(self.scenario_results)
+        self.ward_results = self._readout()
+        self.ward_results.hide()
+        layout.addWidget(self.ward_results)
         self.shock_detail = QWidget()
         shock_form = _form(self.shock_detail)
         self.shock_number = IntegerInput()
@@ -908,6 +928,8 @@ class EconomicDashboard(QWidget):
             return
         self._selection_number += 1
         self._entity_selection = (kind, snapshot, index.data(Qt.ItemDataRole.UserRole + 1))
+        self.locate_entity_ward.setVisible(snapshot.ward_summary is not None
+                                          and snapshot.ward_summary.membership is not None)
         if self._detail_request is not None and self._detail_request.kind != kind:
             previous = self._detail_request
             self._details[previous.kind].setText(f"Full UUID: {previous.entity_id}. Activate the row to inspect again.")
@@ -927,6 +949,7 @@ class EconomicDashboard(QWidget):
 
     def _filter_entities(self, query: str) -> None:
         self._entity_selection = None
+        self.locate_entity_ward.hide()
         self._detail_request = None
         for label in self._details.values():
             label.setText("Select a matching row to inspect its identity and available detail.")
@@ -993,6 +1016,64 @@ class EconomicDashboard(QWidget):
         index = self.month_selector.currentIndex()
         return self._history[index] if 0 <= index < len(self._history) else None
 
+    def _locate_selected_ward(self) -> None:
+        if self._entity_selection is None:
+            return
+        kind, snapshot, record = self._entity_selection
+        if snapshot.ward_summary is None or snapshot.ward_summary.membership is None:
+            return
+        group = {"individual": "individuals", "household": "households", "firm": "firms"}[kind]
+        entity_id = getattr(record, f"{kind}_id")
+        for identifier, ward_id in getattr(snapshot.ward_summary.membership, group):
+            if identifier == entity_id:
+                self.ward_requested.emit(ward_id)
+                return
+
+    def select_entity_ward(self, ward_id: int) -> None:
+        index = self.entity_ward.findData(ward_id)
+        if index >= 0:
+            self.entity_ward.setCurrentIndex(index)
+
+    def _update_ward_filter(self, snapshot: MonthlySnapshot | None) -> None:
+        summary = snapshot.ward_summary if snapshot is not None else None
+        selected = self.entity_ward.currentData()
+        with QSignalBlocker(self.entity_ward):
+            self.entity_ward.clear()
+            self.entity_ward.addItem("All wards", None)
+            if summary is not None:
+                for ward in summary.wards:
+                    self.entity_ward.addItem(f"Ward {ward.ward_id}", ward.ward_id)
+            self.entity_ward.setCurrentIndex(max(0, self.entity_ward.findData(selected)))
+        self.entity_ward.setVisible(summary is not None)
+
+    def _filter_ward_entities(self) -> None:
+        snapshot = self._selected()
+        selected = self.entity_ward.currentData()
+        summary = snapshot.ward_summary if snapshot is not None else None
+        membership = summary.membership if summary is not None else None
+        notice = ""
+        if selected is not None:
+            notice = (f"Tables filtered to synthetic Ward {selected} at this close. Headline totals cover all wards."
+                      if membership is not None else "Ward membership is unavailable for this published close.")
+        self.entity_ward_notice.setText(notice)
+        self.entity_ward_notice.setVisible(bool(notice))
+        for table, kind, status in (
+            (self.people_table, "individuals", snapshot.individual_employment_status if snapshot else ()),
+            (self.household_table, "households", ()),
+            (self.firm_table, "firms", ()),
+        ):
+            ids = None
+            if selected is not None:
+                lookup = getattr(membership, kind) if membership is not None else ()
+                ids = {identifier for identifier, ward_id in lookup if ward_id == selected}
+            rows = getattr(snapshot, kind) if snapshot is not None else ()
+            table.model().set_rows(rows, status, ward_ids=ids)
+        self._entity_selection = None
+        self.locate_entity_ward.hide()
+        self._detail_request = None
+        for kind, label in self._details.items():
+            label.setText(f"Select a {kind} row to inspect its full identity and available detail.")
+
     def _update_month(self, index: int) -> None:
         del index
         self._render_selected()
@@ -1024,10 +1105,25 @@ class EconomicDashboard(QWidget):
             self._update_chart()
             return
         self._rendered_snapshot = snapshot
+        self._update_ward_filter(snapshot)
+        self._filter_ward_entities()
         self._entity_selection = None
         self.finance_panel.set_month(snapshot.month if snapshot is not None else None,
                                      historical=snapshot is not None and snapshot is not self._history[-1])
         self.scenario_results.clear()
+        summary = snapshot.ward_summary if snapshot is not None else None
+        self.ward_results.setVisible(summary is not None)
+        if summary is not None:
+            radius = summary.config.labour_radius_m
+            scope = "labour radius disabled" if radius is None else f"labour radius {radius:g} m"
+            lines = [f"Synthetic wards · {summary.month:%b %Y} · seed {summary.config.seed} · {scope}",
+                     "Ward · people / households / firms / employed residents / jobs / open positions"]
+            lines.extend(f"{row.ward_id} · {row.individuals} / {row.households} / {row.firms} / "
+                         f"{row.employed_residents} / {row.workplace_jobs} / {row.open_positions}"
+                         for row in summary.wards)
+            self.ward_results.setText("\n".join(lines))
+        else:
+            self.ward_results.clear()
         shocks = snapshot.shock_applications if snapshot is not None else ()
         self.shock_detail.setVisible(bool(shocks))
         if shocks:
@@ -1037,9 +1133,6 @@ class EconomicDashboard(QWidget):
             self._select_shock()
         else:
             self.shock_targets.clear()
-        self._detail_request = None
-        for kind, label in self._details.items():
-            label.setText(f"Select a {kind} row to inspect its full identity and available detail.")
         if snapshot is None:
             self.people_summary.setText("Run a month to inspect individual and household records.")
             self.firm_summary.setText("Firm results appear after the first month closes.")
@@ -1047,8 +1140,6 @@ class EconomicDashboard(QWidget):
                 card.value.setText("—")
                 card.caption.setText("No simulation month loaded")
             self.overview_table.setRowCount(0)
-            for table in (self.people_table, self.household_table, self.firm_table):
-                table.model().set_rows([])
             self.diagnostics.setText("Month-close diagnostics are unavailable until a month closes.")
             self.market_table.setRowCount(0)
             self.government_table.setRowCount(0)
@@ -1097,9 +1188,6 @@ class EconomicDashboard(QWidget):
             ("Inventory reconciliation", "PASS" if snapshot.inventory_reconciled else "FAIL", "Physical inventory check for this month"),
             ("Failed / rejected events", f"{snapshot.failed_events} / {snapshot.rejected_events}", "Monthly event outcomes"),
         ])
-        self.people_table.model().set_rows(snapshot.individuals, snapshot.individual_employment_status)
-        self.household_table.model().set_rows(snapshot.households)
-        self.firm_table.model().set_rows(snapshot.firms)
         diagnostics = snapshot.event_diagnostics
         if diagnostics is None:
             self.diagnostics.setText("Event details were not captured for this snapshot.")

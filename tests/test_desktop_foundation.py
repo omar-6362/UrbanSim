@@ -15,7 +15,7 @@ pytest.importorskip("PySide6.QtWebEngineWidgets")
 
 from PySide6.QtCore import QEventLoop, QPoint, QPointF, QSize, QTimer, Qt
 from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QTabWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QScrollArea, QTabWidget
 from PySide6.QtTest import QTest
 
 from urbansim_app.main_window import MainWindow, NAVIGATION_ITEMS
@@ -57,6 +57,7 @@ def _close_window(window):
         window.map_widget._worker.isRunning(), window._shutdown_clock.isActive(),
     )
     assert not window._workers_running()
+    assert window.map_widget.web_view is None
 
 
 def test_window_renders_and_has_requested_navigation_and_timeline(window):
@@ -434,9 +435,7 @@ def test_maplibre_loads_offline_layers_and_supports_theme_camera_and_lazy_buildi
     page = window.map_widget.web_view.page()
     assert page.url().scheme() == "urbansim"
     assert _run_javascript(window, "document.body.dataset.theme") == "dark"
-    assert "No agent locations are assigned" in _run_javascript(
-        window, "document.getElementById('agent-coverage').textContent"
-    )
+    assert _run_javascript(window, "document.getElementById('ward-legend').hidden") is True
     assert _run_javascript(window, "window.UrbanSimMap.metrics().backgroundColor") == "#080B14"
     assert _run_javascript(window, "document.getElementById('map-status').textContent").startswith("8 wards · 1,906 roads · offline")
     assert window.map_widget.request_interceptor.blocked_requests == []
@@ -452,6 +451,165 @@ def test_maplibre_loads_offline_layers_and_supports_theme_camera_and_lazy_buildi
         })()
     """) is True
     assert window.map_widget.web_view.page() is page
+    page_destroyed = []
+    profile = page.profile()
+    page.destroyed.connect(lambda: page_destroyed.append(profile.isOffTheRecord()))
+    _close_window(window)
+    assert page_destroyed == [True]
+
+
+def _publish_two_spatial_closes(window):
+    def wait_for(predicate):
+        loop = QEventLoop()
+        poll = QTimer(interval=20)
+        poll.timeout.connect(lambda: loop.quit() if predicate() else None)
+        deadline = QTimer(singleShot=True, interval=15_000)
+        deadline.timeout.connect(loop.quit)
+        if not predicate():
+            poll.start()
+            deadline.start()
+            loop.exec()
+        assert predicate(), (window.simulation_status.text(), window.month_label.text(),
+                             window.simulation_status.toolTip())
+
+    panel = window.configuration_panel
+    panel.population.setValue(24)
+    panel.firm_count.setValue(8)
+    panel.positions.setValue(3)
+    panel.months.setValue(3)
+    panel.scenarios.spatial.setChecked(True)
+    panel.initialize_button.click()
+    assert window._simulation_status == "initializing", panel.configuration_summary.text()
+    wait_for(lambda: window.simulation_status.text() in {"Ready", "Failed"})
+    assert window.simulation_status.text() == "Ready", window.simulation_status.toolTip()
+    for month in (1, 2):
+        window.step_button.click()
+        wait_for(lambda: window.progress.value() == month and window.simulation_status.text() == "Paused")
+
+
+def test_ward_inspector_and_filtered_tables_follow_history_after_cancellation(window, monkeypatch, tmp_path):
+    _publish_two_spatial_closes(window)
+    first, second = window._simulation_history
+    ward = max(first.ward_summary.wards, key=lambda row: row.individuals)
+    window._show_feature_details({"layer": "wards", "ward_id": ward.ward_id,
+                                  "feature_id": f"ward:{ward.ward_id}", "label": f"Ward {ward.ward_id}"})
+    assert f"{second.month:%b %Y}" in window.ward_readout.text()
+    window.reset_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Cancelled")
+    destination = tmp_path / "selected-close.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(destination), "JSON (*.json)"))
+    window.export_month_action.trigger()
+    _wait_until(lambda: window._pending_export is None)
+    exported = json.loads(destination.read_text(encoding="utf-8"))
+    assert exported["run_status"] == "cancelled"
+    assert exported["scope"] == "selected_month" and len(exported["months"]) == 1
+    assert exported["configuration"]["spatial"]["seed"] == second.ward_summary.config.seed
+    close = exported["months"][0]
+    assert close["month_number"] == 2 and close["month"] == second.month.isoformat()
+    assert close["ward_summary"]["method"] == second.ward_summary.method
+    assert close["ward_summary"]["provenance"] == second.ward_summary.provenance
+    assert sum(row["individuals"] for row in close["ward_summary"]["wards"]) == second.population
+    window.previous_month_button.click()
+    assert window._selected_ward_summary is first.ward_summary
+    assert f"{first.month:%b %Y}" in window.ward_readout.text()
+    for label, value in (
+        ("People", ward.individuals), ("Households", ward.households), ("Firms", ward.firms),
+        ("Employed residents", ward.employed_residents), ("Workplace jobs", ward.workplace_jobs),
+        ("Open positions", ward.open_positions),
+    ):
+        assert f"{label}  {value}" in window.ward_readout.text().splitlines()
+    assert "Precise historical entity positions are unavailable" in window.ward_readout.text()
+    other = next(row for row in first.ward_summary.wards if row.ward_id != ward.ward_id)
+    window.ward_compare.setCurrentIndex(window.ward_compare.findData(other.ward_id))
+    assert f"People  {ward.individuals} / {other.individuals}" in window.ward_readout.text().splitlines()
+    window.ward_entity_buttons[0].click()
+    assert window.dashboard.tabs.currentIndex() == 1
+    for table, kind, count in (
+        (window.dashboard.people_table, "individuals", ward.individuals),
+        (window.dashboard.household_table, "households", ward.households),
+        (window.dashboard.firm_table, "firms", ward.firms),
+    ):
+        model = table.model()
+        assert model.rowCount() == count
+        assert {model.data(model.index(row, 0), Qt.ItemDataRole.UserRole) for row in range(count)} == {
+            key for key, ward_id in getattr(first.ward_summary.membership, kind) if ward_id == ward.ward_id
+        }
+    person = window.dashboard.people_table.model().index(0, 0)
+    window.dashboard.people_table.setCurrentIndex(person)
+    assert window.dashboard._detail_request is not None
+    assert window.dashboard._detail_request.month == first.month
+    window.dashboard.entity_filter.setText("no such entity")
+    assert window.dashboard.people_table.rowCount() == 0
+    window.dashboard.entity_filter.clear()
+    window.ward_entity_buttons[1].click()
+    assert window.dashboard.tabs.currentIndex() == 2
+    window.dashboard.entity_ward.setCurrentIndex(0)
+    assert window.dashboard.people_table.rowCount() == first.population
+    window._clear_feature_details()
+    assert window.ward_inspection.isHidden()
+
+
+def test_maplibre_renders_each_published_overlay_and_historical_close(window):
+    if QApplication.platformName().lower() == "offscreen":
+        pytest.skip("MapLibre WebGL rendering needs a native Qt graphical platform")
+    _wait_for_map(window)
+
+    def show_overlay(metric):
+        return _run_javascript(window, f"""
+            (() => {{
+              const select = document.getElementById("ward-overlay");
+              select.value = {json.dumps(metric)};
+              select.dispatchEvent(new Event("change"));
+              return document.getElementById("ward-legend").textContent;
+            }})()
+        """)
+
+    assert "No published" in show_overlay("individuals")
+    _publish_two_spatial_closes(window)
+    _wait_until(lambda: _run_javascript(window, "window.UrbanSimMap.metrics().spatialMonth") == "Feb 2026")
+    summary = window._simulation_history[1].ward_summary
+    for metric, unit in (
+        ("households", "households"), ("individuals", "people"), ("firms", "firms"),
+        ("population_per_km2", "people/km²"), ("employed_residents", "employed residents"),
+        ("workplace_jobs", "workplace jobs"), ("firms_per_km2", "firms/km²"),
+    ):
+        assert f"Synthetic · Feb 2026 · {unit}" in show_overlay(metric)
+        expression = json.loads(_run_javascript(window, "JSON.stringify(window.UrbanSimMap.metrics().wardFill)"))
+        assert expression[:2] == ["match", ["get", "ward_id"]]
+        colors = {ward_id: color for ids, color in zip(expression[2:-1:2], expression[3:-1:2])
+                  for ward_id in ids}
+        shades = ["#203950", "#20627A", "#178EAA", "#32D9EC", "#505063"]
+        peak = max(getattr(row, metric) or 0 for row in summary.wards)
+        if peak and not metric.endswith("_km2"):
+            assert _run_javascript(window, f"""
+                Array.from(document.querySelectorAll('#ward-legend > div')).at(-1)
+                    .textContent.endsWith(({peak}).toLocaleString())
+            """) is True
+        for ward in summary.wards:
+            value = getattr(ward, metric)
+            band = (4 if value is None else 0 if value == 0 else
+                    1 if 3 * value <= peak else 2 if 3 * value <= 2 * peak else 3)
+            assert colors[ward.ward_id] == shades[band]
+    window.reset_button.click()
+    _wait_until(lambda: window.simulation_status.text() == "Cancelled")
+    window.previous_month_button.click()
+    _wait_until(lambda: _run_javascript(window, "window.UrbanSimMap.metrics().spatialMonth") == "Jan 2026")
+    assert "Jan 2026" in show_overlay("workplace_jobs")
+    window.theme_button.click()
+    _wait_until(lambda: _run_javascript(window, "document.body.dataset.theme") == "light")
+    assert "Jan 2026" in show_overlay("workplace_jobs")
+    snapshot = window._simulation_history[0]
+    window._navigation_buttons["Agents and households"].click()
+    table = window.dashboard.people_table
+    index = table.model().index(0, 0)
+    table.setCurrentIndex(index)
+    person = index.data(Qt.ItemDataRole.UserRole)
+    ward_id = dict(snapshot.ward_summary.membership.individuals)[person]
+    window.dashboard.locate_entity_ward.click()
+    assert window.workspace_stack.currentWidget() is window.map_widget
+    _wait_until(lambda: (window._selected_feature or {}).get("ward_id") == ward_id, timeout=10)
+    assert _run_javascript(window, "window.UrbanSimMap.metrics().selectedFeature.featureId") == f"ward:{ward_id}"
+    assert window.map_widget.request_interceptor.blocked_requests == []
 
 
 def test_map_search_inspector_selection_and_layer_reset(window):
@@ -483,6 +641,7 @@ def test_map_search_inspector_selection_and_layer_reset(window):
         QTest.qWait(50)
     assert window._selected_feature["layer"] == "wards"
     assert window._selected_feature["feature_id"] == "ward:1"
+    assert window._selected_feature["ward_id"] == 1
     assert _run_javascript(window, "window.UrbanSimMap.metrics().selectedFeature.featureId") == "ward:1"
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:

@@ -34,6 +34,8 @@ from urbansim_app.financial_inspection import (
     FinanceCommand, FinanceLookup, OperationRecord, apply_finance_command, closed_finance_report, finance_report,
 )
 from urbansim_app.module_settings import RunModules
+from urbansim_app.data_paths import DATA_ROOT
+from urbansim.geography.population import PublishedWardSummary, ward_catalog
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +67,7 @@ class MonthlySnapshot:
     adaptation_enabled: bool = False
     desired_demand: tuple[tuple[UUID, int], ...] = ()
     price_observations: tuple[PriceObservation, ...] = ()
+    ward_summary: PublishedWardSummary | None = None
 
     @classmethod
     def from_metrics(
@@ -249,10 +252,19 @@ class SimulationWorker(QObject):
         try:
             from urbansim.economy.simulation import MinimalEconomySimulation
 
+            spatial_wards = ()
+            if modules.spatial is not None:
+                from urbansim.geography.spatial_data import load_south_study_area
+
+                self._report_initialization_phase("Preparing synthetic ward catalog")
+                spatial_wards = ward_catalog(load_south_study_area(DATA_ROOT))
+
             simulation = MinimalEconomySimulation(
                 config,
                 government_config=government_config,
                 report_phase=self._report_initialization_phase,
+                spatial_config=modules.spatial,
+                spatial_wards=spatial_wards,
                 **modules.engine_arguments(),
             )
             if self._cancel_initialization.is_set():
@@ -264,7 +276,7 @@ class SimulationWorker(QObject):
         except Exception as error:
             self._simulation = None
             self._status = "failed"
-            self.failed.emit(str(error))
+            self.failed.emit(str(error) or type(error).__name__)
             self.status_changed.emit(self._status, 0, config.months)
             return
         finally:
@@ -393,6 +405,7 @@ class SimulationWorker(QObject):
             close, metrics = self._simulation.run_month(checkpoint=self._checkpoint)
             self._checkpoint("Publishing monthly snapshot")
             position = self._simulation.bank_position if self._simulation.banking_config is not None else None
+            ward_summary = self._simulation.published_ward_summary(metrics.month)
             self._months_completed += 1
             count = self._months_completed
             total = self._simulation.config.months
@@ -420,6 +433,7 @@ class SimulationWorker(QObject):
                 adaptation_enabled=self._simulation.config.adaptive_behavior_enabled,
                 desired_demand=tuple(desired.items()),
                 price_observations=tuple(state.price_history.get(metrics.month, {}).values()),
+                ward_summary=ward_summary,
             )
             self._last_published_month = metrics.month
             self._published_closes[metrics.month] = (close, position)
@@ -448,7 +462,8 @@ class SimulationWorker(QObject):
             count = self._months_completed
             total = self._simulation.config.months
             diagnostics = event_diagnostics(self._simulation, month)
-            lines = [f"Run failure while processing {month:%Y-%m}. Stage: {self._phase or 'unavailable'}.", str(error)]
+            message = str(error) or type(error).__name__
+            lines = [f"Run failure while processing {month:%Y-%m}. Stage: {self._phase or 'unavailable'}.", message]
             for item in diagnostics:
                 lines.append(
                     f"{item.event_type} {item.event_id}: {item.status}, {item.reason} "
@@ -458,5 +473,5 @@ class SimulationWorker(QObject):
             if any(item.retry_eligible for item in diagnostics):
                 lines.append("Desktop retry is unavailable. Preserve published results and reset to rerun.")
             self.failure_details.emit("\n".join(lines))
-            self.failed.emit(str(error))
+            self.failed.emit(message)
             self.status_changed.emit(self._status, count, total)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from dataclasses import asdict
+from dataclasses import asdict, fields, is_dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import UUID
 
 from urbansim.economy.model import CONFIG_VERSION, SOFTWARE_VERSION, EconomyConfig, GovernmentConfig
+from urbansim.geography.population import WardTotals
 from urbansim_app import __version__ as DESKTOP_VERSION
 from urbansim_app.simulation_worker import MonthlySnapshot
 from urbansim_app.module_settings import RunModules
@@ -25,6 +26,8 @@ def _json_scalar(value: object) -> object:
         return str(value)
     if isinstance(value, Enum):
         return value.value
+    if is_dataclass(value):
+        return asdict(value)
     raise TypeError(f"Cannot export {type(value).__name__} as JSON")
 
 
@@ -55,6 +58,23 @@ def monthly_summary(month: MonthlySnapshot) -> dict[str, int | bool | None]:
     }
 
 
+def ward_metrics(row: WardTotals) -> dict:
+    return {**asdict(row), "population_per_km2": row.population_per_km2, "firms_per_km2": row.firms_per_km2}
+
+
+def _export_month(snapshot: MonthlySnapshot, index: int) -> dict:
+    row = {"month_number": index + 1, "summary": monthly_summary(snapshot)}
+    row.update({field.name: getattr(snapshot, field.name) for field in fields(snapshot)
+                if field.name != "ward_summary"})
+    summary = snapshot.ward_summary
+    if summary is not None:
+        row["ward_summary"] = {
+            "month": summary.month, "config": asdict(summary.config), "method": summary.method,
+            "provenance": summary.provenance, "wards": [ward_metrics(ward) for ward in summary.wards],
+        }
+    return row
+
+
 def simulation_export(
     history: tuple[MonthlySnapshot, ...],
     config: EconomyConfig,
@@ -73,7 +93,8 @@ def simulation_export(
     if selected_index is not None and not 0 <= selected_index < len(history):
         raise ValueError("Select an available month before exporting.")
     configuration = {"economy": asdict(config), "government": asdict(government) if government else None}
-    configuration.update(asdict(modules))
+    configuration.update({key: value for key, value in asdict(modules).items()
+                          if key != "spatial" or value is not None})
     run = {
         "schema_version": 1,
         "source": "UrbanSim desktop synthetic simulation",
@@ -130,10 +151,7 @@ def simulation_export(
             "foreign_minor": "minor units of the currency identified by foreign_currency_code",
             "profit_paise": "monthly nominal firm revenue minus wage cost",
         },
-        "months": [
-            {"month_number": index + 1, "summary": monthly_summary(history[index]), **asdict(history[index])}
-            for index in indices
-        ],
+        "months": [_export_month(history[index], index) for index in indices],
     })
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from dataclasses import replace
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Mapping
 from uuid import UUID
 from urbansim.economy.initialization import stable_id
 from urbansim.economy.model import (
@@ -23,6 +23,7 @@ def submit_applications(
     skill_preference_weight: int = 100,
     *,
     checkpoint: Callable[[str | None], None] | None = None,
+    eligible_firms: Mapping[UUID, frozenset[UUID]] | None = None,
 ) -> tuple[LaborApplication, ...]:
     """Apply individual reservation-wage and eligibility decision rules."""
     employed = {item.individual_id for item in state.active_employments()}
@@ -36,16 +37,17 @@ def submit_applications(
         vacancies_by_skill.setdefault(vacancy.required_skill, []).append((vacancy, score))
 
     applications: list[LaborApplication] = []
-    best_by_eligibility: dict[tuple[str, int], list[Vacancy]] = {}
+    best_by_eligibility: dict[tuple[str, int, frozenset[UUID] | None], list[Vacancy]] = {}
     for index, (person_id, person) in enumerate(sorted(state.individuals.items(), key=lambda item: item[0].int)):
         if checkpoint and index % 256 == 0:
             checkpoint(None)
         if person_id in employed or person.status is not EmploymentStatus.UNEMPLOYED:
             continue
-        key = (person.skill_category, person.hours_available_per_month)
+        firms = eligible_firms[person_id] if eligible_firms is not None else None
+        key = (person.skill_category, person.hours_available_per_month, firms)
         if key not in best_by_eligibility:
             options = [(vacancy, score) for vacancy, score in vacancies_by_skill.get(key[0], ())
-                       if vacancy.hours_per_month <= key[1]]
+                       if vacancy.hours_per_month <= key[1] and (firms is None or vacancy.firm_id in firms)]
             best_score = max((score for _, score in options), default=None)
             best_by_eligibility[key] = [vacancy for vacancy, score in options if score == best_score]
         best = best_by_eligibility[key]

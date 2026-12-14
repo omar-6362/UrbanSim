@@ -19,9 +19,21 @@ Status is part of the evidence. All native captures below came from the current 
 
 ## Still needed for final report
 
-- Native map capture with loaded four layers, ward selection and optional schematic extrusion. In this environment, `QWidget.grab()` captured a white QWebEngine region; no report map screenshot is included. Capture through the visible desktop UI after map readiness, not with `QWidget.grab()`.
+- F13 supplies the native four-layer map and selected ward. An extrusion-specific capture remains optional.
 - Populated timeline/economic dashboard/agents views and export interaction. These require an explicitly identified genuine run or recorded state; none was started for Stage 4.
 - Render and visually check all seven `.mmd` files with Mermaid CLI or a trusted local renderer. Existing static checks do not establish rendering quality.
 - M4 map coverage figure, M5 adaptation comparison figure and v1.1 performance plot are candidates; cite exact source records and conditions when produced. Do not infer population density or agent placement from footprints.
 
 Capture procedure: install documented dependencies, run `python -m urbansim_app`, wait for the offline map to finish loading, capture with the Windows screenshot tool, and record revision, theme, resolution, selected layers/ward and run configuration/month in each caption. Do not change source data or enable a simulation solely for a decorative image.
+
+
+## Current release figures
+
+| ID | Caption and source | Scope |
+|---|---|---|
+| F13 | [Native offline M4 map](../../../UrbanSim_Presentation_Material/Diagrams_and_Visuals/Screenshots/offline_map_dark.png), four layers, Ward 1 selected | Fixed source vintage. Provisional wards, OSM and Google Open Buildings attribution. |
+| F14 | [Historical dashboard in dark mode](../../../UrbanSim_Presentation_Material/Diagrams_and_Visuals/Screenshots/historical_month_dark.png), selected month 2 and latest close 3 | Trend ends at the selected close. |
+| F15 | [Published banking in light mode](../../../UrbanSim_Presentation_Material/Diagrams_and_Visuals/Screenshots/historical_bank_light.png), selected month 2 | Aggregate published position, separate from live Ledger balances. |
+| F16 | [Published-history flow](temporal_navigation.mmd) | Editable Mermaid source. Render before submission. |
+
+F14–F15 use seed 2026, 24 people, four firms, three positions per firm, three months, representative banking and a 5% wage tax. See the [native capture recipe](../../../UrbanSim_Presentation_Material/Diagrams_and_Visuals/Screenshots/README.md).

@@ -10,14 +10,25 @@ from urbansim_app.feature_repository import GeoFeatureRepository
 
 
 class GeoFeatureBridge(QObject):
-    """Expose only feature inspection, bounded search and selection clearing."""
+    """Expose feature lookup and the selected published ward metrics."""
 
     feature_inspected = Signal(object)
     selection_cleared = Signal()
+    ward_summary_changed = Signal(str)
 
     def __init__(self, repository: GeoFeatureRepository, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._repository = repository
+        self._ward_summary = "null"
+
+    def set_ward_summary(self, payload: str) -> None:
+        if payload != self._ward_summary:
+            self._ward_summary = payload
+            self.ward_summary_changed.emit(payload)
+
+    @Slot(result=str)
+    def wardSummary(self) -> str:  # noqa: N802 - WebChannel API name.
+        return self._ward_summary
 
     @Slot(str, str, result=bool)
     def inspectFeature(self, layer: str, feature_id: str) -> bool:  # noqa: N802 - WebChannel API name.

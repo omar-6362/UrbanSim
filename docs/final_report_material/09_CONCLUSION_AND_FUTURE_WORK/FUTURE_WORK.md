@@ -1,6 +1,6 @@
 # Prioritized future work — Chapter 8 preparation
 
-Proposals only. Dependencies matter: a map of agent locations needs legitimate assignments; an empirical forecast needs calibration and independent validation; fitted ML needs meaningful targets and comparison data. None is a v1.1 deliverable.
+Proposals only. Dependencies matter: a map of agent locations needs legitimate assignments; an empirical forecast needs calibration and independent validation; fitted ML needs meaningful targets and comparison data. These proposals remain outside v1.2.1. Published-history inspection already exists and has no live-state continuation path.
 
 | Priority and class | Proposed next step | Prerequisite and acceptance evidence | Why it precedes later work |
 |---|---|---|---|

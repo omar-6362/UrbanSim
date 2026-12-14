@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QCheckBox, QFormLayout, QGroupBox, QLabel, QLineEd
 from urbansim.economy.banking import BankingConfig
 from urbansim.economy.initialization import run_namespace
 from urbansim.economy.model import EconomyConfig, ExternalTradeConfig, GovernmentConfig, ShockConfig, ShockKind
+from urbansim.geography.population import AllocationConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +17,7 @@ class RunModules:
     banking: BankingConfig | None = None
     trade: ExternalTradeConfig | None = None
     shocks: tuple[ShockConfig, ...] = ()
+    spatial: AllocationConfig | None = None
 
     def engine_arguments(self) -> dict:
         return {"banking_config": self.banking, "external_trade_config": self.trade, "shocks": self.shocks}
@@ -101,10 +103,14 @@ class ScenarioFields(QGroupBox):
             ("export_demand_units_per_month", "Export limit (units/month)", 0),
         ))
         self.adaptation = QCheckBox("Enable bounded downward adaptation")
+        self.spatial = ModuleFields("Synthetic ward allocation", (
+            ("limit_labour", "Limit vacancies by ward-anchor distance", False),
+            ("radius_m", "Labour radius (metres, straight-line)", 1000),
+        ))
         self.shocks = QPlainTextEdit()
         self.shocks.setPlaceholderText("demand, 2026-04, 3, 2500\nsupply, 2026-04, 3, -5000")
         self.shocks.setMaximumHeight(95)
-        for box in (self.bank, self.fiscal, self.trade, self.adaptation):
+        for box in (self.bank, self.fiscal, self.trade, self.adaptation, self.spatial):
             layout.addRow(box)
         note = QLabel("Shocks use one line per event: demand, supply or financial; start YYYY-MM; duration in months; magnitude in bp; optional target UUIDs. Separate fields with commas. With no targets the shock applies to all eligible entities. Financial shocks change affordability without posting to cash accounts.")
         note.setWordWrap(True)
@@ -143,7 +149,11 @@ class ScenarioFields(QGroupBox):
                 ))
             except ValueError as error:
                 raise ValueError(f"Shock line {line_number}: {error}") from error
-        return RunModules(bank, trade, tuple(shocks))
+        spatial = None
+        if self.spatial.isChecked():
+            settings = self.spatial.values()
+            spatial = AllocationConfig(config.seed, labour_radius_m=settings["radius_m"] if settings["limit_labour"] else None)
+        return RunModules(bank, trade, tuple(shocks), spatial)
 
     def government(self, enabled: bool, rate: int) -> GovernmentConfig | None:
         if not enabled:

@@ -16,3 +16,10 @@ Original milestone names and order come from `docs/ROADMAP.md`. A milestone mark
 ## Separate v1.1 refinement cycle
 
 `docs/V1.1_INCREMENT_1.md`–`V1.1_INCREMENT_6.md` and `docs/V1.1_CLOSEOUT.md` record layout/scrolling, map and infrastructure polish, deterministic schematic extrusions, initialization speed, worker pause/cancel/shutdown, monthly performance and dashboard data integrity. These are refinements to the M7 desktop, **not** new M0–M7 milestones or economic-rule revisions. The closeout records two completed target-scale GUI months of a 12-month configuration, not a completed full horizon. Production agents still lack geographic point assignments. Details and incompatible test conditions are separated in `docs/final_report_material/07_RESULTS_AND_ANALYSIS/PERFORMANCE_RESULTS.md`.
+
+
+## v1.2 and v1.2.1 refinement
+
+v1.2 integrates typed configuration, scoped finance and entity lookups, native M5/M6 workflows, source-backed GIS queries, diagnostics and exports. The final capability matrix records 16 adequately integrated, 11 partially integrated and five inaccessible areas.
+
+v1.2.1 adds Previous, Next, Latest and a slider over published closes. It aligns selected-month metrics, charts and exports, retains historical inspection after cancellation, and improves theme readability. Historical browsing uses frozen records. Rewind-and-resume and branching remain unsupported. [Capability matrix](../../v1.2/CAPABILITY_INTEGRATION_MATRIX.md) · [Change record](../../v1.2/V1_2_1_CHANGE_RECORD.md)

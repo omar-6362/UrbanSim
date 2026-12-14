@@ -1,4 +1,4 @@
-﻿# Evidence register â€” Stage 1
+# Evidence register â€” Stage 1
 
 The E01–E20 table is a Stage 1 snapshot; later rows and the **Stage 6 canonical status index** below supersede resolved interim statements. No Stage 6 tests or experiments were run. `Verified` means a stated claim was cross-checked against source or an original artifact, `Partially verified` means only a specified part was checked, `Documented only` means a historical run statement was inspected but not repeated, `Unverified` lacks necessary evidence, and `Proposed` is future work.
 
@@ -31,7 +31,7 @@ The E01–E20 table is a Stage 1 snapshot; later rows and the **Stage 6 canonica
 - The desktop GDP card is a nominal single-final-good output estimate, not comprehensive real-world GDP. Its exact calculation is in `src/urbansim_app/dashboard_views.py:nominal_output_paise` and E21 below.
 - `README.md` presents ML as integrated. The implemented M5 pilot is rule-based, and M5.3 records a NO-GO for fitting ML. Quote current code/evaluation, not the aspirational README wording.
 - The operational ward GeoJSON and indicator CSV are distributed with unresolved third-party terms; `docs/REPRODUCIBILITY.md` records this. The provisional ward geometry is not a legally certified boundary.
-- `UrbanSim_Presentation_Material/Diagrams_and_Visuals/` contains useful older diagrams but its index and screenshot README predate M4–M7. No current GUI screenshot was found there. `Charts/compact_demo_metrics.png` depicts a compact simulation, not M6 default results.
+- The presentation asset index now includes native v1.2.1 captures and a chart derived from original M6 results. The separate compact chart remains a synthetic demonstration.
 
 ## Stage 3 evidence additions and corrections
 
@@ -56,7 +56,7 @@ The requested “115-test M2 acceptance target/outcome” was not located in ins
 | E30 | `11_FIGURES_AND_DIAGRAMS/application_screenshots/{02_configuration.png,03_infrastructure_loaded.png,04_experiments.png,05_agents_households.png}` | Actual current native Windows interface views, including loaded infrastructure and saved M6 results | Map rendering, selected ward, completed run, populated agents or full-horizon performance | Captured and visually inspected 14 December 2026, HEAD `2f0e366`; no simulation started |
 | E31 | Seven `.mmd` sources in `11_FIGURES_AND_DIAGRAMS/`; `figure_index.md` | Editable technical diagrams and traceable intended captions/source boundaries | Successful rendering or visual legibility | Static source inspection only; renderer unavailable |
 
-The embedded MapLibre view rendered white under Qt's `QWidget.grab()` capture; that image was excluded. A separate screen-grab attempt captured another foreground window and its temporary files were removed. No false map screenshot is registered.
+The embedded MapLibre view rendered white under Qt's `QWidget.grab()` capture; that image was excluded. A separate screen-grab attempt captured another foreground window and its temporary files were removed. This describes Stage 4. The subsequent v1.2.1 map capture is indexed as F13.
 
 ## Stage 5 evidence and claim maps
 
@@ -86,3 +86,13 @@ This index is authoritative when an earlier row says “partial”, “recorded�
 | **Proposed** | E35 future-work priorities; missing map/populated-run visuals in `11_FIGURES_AND_DIAGRAMS/figure_index.md`. |
 
 Stage 6 path audit: 13 indexed figure/chart/source paths exist (seven Mermaid, one SVG, its script and four PNGs). Strict literal repository paths quoted in preparation documents resolved; the only non-path match was a documented script command with `-IncludeLocalGis`. The 54-page sample exists at `docs/Major project phase 2 report.pdf` and was inspected for structure only. R05 remains excluded from the eleven verified references.
+
+
+## Current-release evidence
+
+| ID | Source | Supports | Boundary |
+|---|---|---|---|
+| E37 | [Final capability audit](../v1.2/FINAL_CAPABILITY_COMPLETION.md) | v1.2 integration and 16 adequate / 11 partial / 5 inaccessible | Desktop grades, not empirical quality |
+| E38 | [v1.2.1 change record](../v1.2/V1_2_1_CHANGE_RECORD.md) | 240/0/2, native 18/12, offline smoke, seeded close replay, 56 hashes, 20 checkpoints | Same-host verification |
+| E39 | [v1.2 closeout](../v1.2/V1_2_CLOSEOUT.md) | Three reconciled map-enabled target closes | Full horizon unverified |
+| E40 | [Presentation asset index](../../UrbanSim_Presentation_Material/Diagrams_and_Visuals/ASSET_INDEX.md) | F13–F15 native images and original-data chart provenance | Compact display run, fixed source geography |

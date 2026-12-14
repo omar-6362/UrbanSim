@@ -159,6 +159,7 @@ class GeoFeatureRepository:
         return {
             "layer": layer,
             "feature_id": feature_id,
+            **({"ward_id": ward_id} if layer == "wards" else {}),
             "label": label,
             "attributes": attributes,
             "source": source,

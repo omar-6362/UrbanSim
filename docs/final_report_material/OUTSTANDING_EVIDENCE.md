@@ -15,7 +15,7 @@ Statuses use `Verified`, `Partially verified`, `Documented only`, `Unverified`, 
 |---|---|---|
 | Verify all final numeric tables and captions | **Partially verified** | Four highlighted M6 five-seed aggregates were independently recomputed in Stage 3; other values were cross-checked to original generated report. Recheck every number actually printed against original CSV/manifest and state units, seeds, scale and intervention direction. No new simulation is required for this check. |
 | Resolve reference/citation quality | **Partially verified** | Eleven sources are verified for bibliographic metadata and relevant abstracts/sections. Exclude R05 unless its author/year/DOI are verified. Check page numbers and full text for any direct quotation. |
-| Figure use and captions | **Partially verified** | F08 and F09–F12 exist and are indexed. F01–F07 are editable Mermaid **sources**, not rendered images. Render/visually review any diagram that will be printed; omit it if rendering cannot be checked. Do not use the rejected white map capture. |
+| Figure use and captions | **Partially verified** | F08–F15 exist and are indexed. F01–F07 and F16 are editable Mermaid **sources**, not rendered images. Render/visually review any diagram that will be printed; omit it if rendering cannot be checked. Do not use the rejected white map capture. |
 | Current institutional rules beyond the sample | **Unverified** | The sample's chapter order/front matter were inspected, but a sample is not a binding current style guide. Confirm any current page limits, citation style and submission rules before final formatting. |
 | M4 reuse disclosure | **Partially verified** | Keep the unresolved redistribution terms for ward GeoJSON and indicator CSV and provisional boundary status explicit; seek rights-holder confirmation if the submission/package republishes them. Do not describe them as unrestricted. |
 
@@ -23,8 +23,8 @@ Statuses use `Verified`, `Partially verified`, `Documented only`, `Unverified`, 
 
 | Item | Status | Benefit / safe fallback |
 |---|---|---|
-| Direct native map, layers, ward selection and schematic extrusion screenshots | **Proposed** | Better UI evidence. If unavailable, describe code/recorded acceptance accurately and omit screenshot claims. |
-| Populated timeline, dashboard, agent view and export screenshots | **Proposed** | Better visual demonstration. Existing Stage 4 captures are pre-run or saved-M6 views; do not caption them as a completed live run. |
+| Map, layers and ward selection | **Verified** in F13 | An extrusion-specific still remains optional. Heights are schematic. |
+| Populated historical timeline and finance | **Verified** in F14–F15 | Populated agent-table and export-dialog captures remain optional. |
 | Additional M4/M5/v1.1 charts | **Proposed** | Useful only if built from original files/recorded conditions with provenance. Existing F08 suffices to illustrate M6 results. |
 | Dedicated fully verified labour-market paper | **Proposed** | May strengthen Chapter 2; R02/R04 already support a cautious contextual discussion. Do not promote R05 prematurely. |
 
@@ -32,7 +32,7 @@ Statuses use `Verified`, `Partially verified`, `Documented only`, `Unverified`, 
 
 | Claim/evidence | Status | Report treatment |
 |---|---|---|
-| Full 10,000-person 12/24-month GUI acceptance and full-run peak memory | **Unverified** | Report only the complete first engine month and two published native target months under their actual conditions. |
+| Full 10,000-person 12/24-month GUI acceptance and full-run peak memory | **Unverified** | Report only the historical first-month engine probe, two v1.1 map-disabled closes and three v1.2 map-enabled closes under their separate conditions. |
 | Independent clean-Windows installation and packet-level offline acceptance | **Unverified** | Cite the host-isolated acceptance only; do not claim universal or absolute offline operation. |
 | Empirical Bengaluru calibration, predictive validity and policy effects | **Unverified** | Explicitly outside demonstrated scope. Synthetic M6 differences are not real-world estimates. |
 | Authorized production agent point locations and population density | **Unverified** | Zero supplied in normal workflow; no marker or density figure. |

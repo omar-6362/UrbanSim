@@ -4,7 +4,7 @@
 
 `EconomyConfig.__post_init__` validates positive counts, integer paise, wage/price/preference bounds and a timezone-aware first-of-month start (`src/urbansim/economy/model.py`). `initialize_economy()` uses `uuid5` IDs under a seed-derived namespace and a named `initial_population` RNG stream to create a single product, individuals, household memberships, firms/vacancies, accounts, balanced opening entries and initial RNG state (`src/urbansim/economy/initialization.py`). Optional M3 foundations are separately configured. The seed and configuration define synthetic initial conditions; no M4 input creates the population.
 
-`MinimalEconomySimulation` composes that initial state, `Ledger`, `StateCell`, `EconomicEventTransaction` and `MonthlyScheduler`, then registers stage handlers and invariants (`src/urbansim/economy/simulation.py`). The desktop worker initializes off the GUI thread and reports named phases (`src/urbansim_app/simulation_worker.py`).
+`MinimalEconomySimulation` composes that initial state, `Ledger`, `StateCell`, `EconomicEventTransaction` and `Scheduler`, then registers stage handlers and invariants (`src/urbansim/economy/simulation.py`). The desktop worker initializes off the GUI thread and reports named phases (`src/urbansim_app/simulation_worker.py`).
 
 ## Fixed monthly stage order
 
@@ -32,3 +32,8 @@ The desktop `SimulationWorker` calls the same `run_month`, passes cooperative ch
 ## Caveats for final explanation
 
 Process-local event atomicity and scheduler rollback are distinct; neither is a crash-safe database transaction. Failure/retry status may be recorded without a successful monetary posting. A full 12/24-month run at the 10,000-person target was not verified by v1.1 closeout (`docs/V1.1_CLOSEOUT.md`).
+
+
+## Inspection, replay and continuation
+
+Only published monthly closes enter the timeline. Selecting a close does not advance the scheduler or post a journal. Cancellation retains published history and drops the running engine. A seeded rerun rebuilds the simulation from matching settings and ordered inputs. An M6 checkpoint reuses a completed experiment pair. Neither frozen close records nor M6 checkpoints restore a live engine or create a branch. [Temporal verification](../../v1.2/V1_2_1_CHANGE_RECORD.md)

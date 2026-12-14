@@ -20,3 +20,13 @@ Historical run results below are **recorded**, not rerun in Stage 3. Stage 3 ind
 | v1.1 10,000-person GUI | Seed 2026, 500 firms × 20 positions, map disabled for isolation, configured 12 months: two months published at **230.2 s** and **485.8 s cumulative** from Start, both reconciled. Ten thousand individual and 500 firm rows populated. | `docs/V1.1_INCREMENT_6.md`; `docs/V1.1_CLOSEOUT.md` | Two completed target months and dashboard publication. Does **not** establish full 12/24-month runtime, map-enabled target performance or end-to-end new-machine behavior. |
 
 Original M4 and M6 source files were not modified in Stage 3. The current desktop has zero assigned agent points (`docs/V1.1_CLOSEOUT.md`).
+
+
+## Release verification
+
+| Release | Offscreen pytest | Native host |
+|---|---|---|
+| v1.2 supplemental baseline | 238 passed, zero failed, two skipped | 16 workflow, 12 map and five compact-layout checks passed across separate selections. |
+| v1.2.1 | 240 passed, zero failed, two offscreen-only skips | 18 workflow and 12 map checks passed. Both skipped WebEngine tests passed natively. Offline smoke rendered four layers, selected Ward 1 and published two reconciled closes. |
+
+The v1.2.1 test compared the frozen close projection, metrics and reproducibility metadata with independent seeded replay. The release validated all 56 distribution hashes and 20 original M6 checkpoints. Compact desktop checkpoint tests demonstrated byte-identical completed-pair resumption. These results do not establish an independent full rerun of the archived M6 matrix. [v1.2.1 release evidence](../../v1.2/V1_2_1_CHANGE_RECORD.md)

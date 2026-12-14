@@ -294,7 +294,11 @@ def test_different_seeds_change_synthetic_population_but_remain_valid():
     assert first.metrics[0].ledger_reconciled and second.metrics[0].ledger_reconciled
 
 
-def test_failed_wage_post_preserves_prior_events_and_month_can_resume_after_retry():
+@pytest.mark.parametrize(("error", "reason"), [
+    (RuntimeError("injected wage post failure"), "injected wage post failure"),
+    (MemoryError(), "MemoryError"),
+])
+def test_failed_wage_post_preserves_prior_events_and_month_can_resume_after_retry(error, reason):
     simulation = MinimalEconomySimulation(small_config())
     original_post = simulation.ledger.post
     failed_once = False
@@ -303,7 +307,7 @@ def test_failed_wage_post_preserves_prior_events_and_month_can_resume_after_retr
         nonlocal failed_once
         if not failed_once:
             failed_once = True
-            raise RuntimeError("injected wage post failure")
+            raise error
         return original_post(transaction_id)
 
     simulation.ledger.post = fail_one_post
@@ -315,7 +319,7 @@ def test_failed_wage_post_preserves_prior_events_and_month_can_resume_after_retr
                        if event.event_type == "wage" and event.month == START]
     assert committed_wages  # earlier wage events stay committed
     failed_id = simulation.retryable_event_ids[0]
-    assert any(item.event_id == failed_id for item in simulation.event_failures)
+    assert any(item.event_id == failed_id and item.reason == reason for item in simulation.event_failures)
     assert all(outcome.status is not EconomicEventStatus.RECOVERY_REQUIRED
                for outcome in simulation.event_transactions.outcomes)
 

@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, QThread, Qt, Slot
 from PySide6.QtWidgets import QApplication
 
 from urbansim.economy.model import EconomyConfig
+from urbansim.economy.simulation import MinimalEconomySimulation
 from urbansim_app.dashboard_views import ConfigurationPanel, EconomicDashboard, ExperimentDashboard
 from urbansim_app.simulation_worker import SimulationWorker
 
@@ -89,6 +90,27 @@ def test_configuration_controls_map_to_validated_engine_config():
     assert selected.seed == 17
     assert selected.wage_offer_paise == 123_456
     assert fiscal is not None and fiscal.wage_tax_rate_basis_points == 525
+
+
+def test_worker_reports_an_exception_type_when_the_message_is_empty(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    observer = _Observer(app)
+    worker = SimulationWorker()
+    worker.failed.connect(observer.on_failure)
+    worker.status_changed.connect(observer.on_status)
+    worker.month_completed.connect(observer.on_month)
+    details = []
+    worker.failure_details.connect(details.append)
+
+    def fail(*args, **kwargs):
+        raise MemoryError
+
+    worker.initialize(EconomyConfig(population=8, firm_count=2), None)
+    monkeypatch.setattr(MinimalEconomySimulation, "run_month", fail)
+    worker.step()
+    assert observer.status == "failed" and not observer.months
+    assert observer.failure == "MemoryError"
+    assert "Preparing month" in details[0] and "MemoryError" in details[0]
 
 
 def test_worker_steps_pauses_resumes_resets_and_repeats_seeded_month():

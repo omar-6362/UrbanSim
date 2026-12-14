@@ -1,6 +1,6 @@
 # Final report readiness — Stage 6 consolidation
 
-**Verdict: Ready to draft with explicit qualifications.** The existing material supports a factual report on an implemented, tested **synthetic** agent-based economy, provisional offline Bengaluru GIS pilot, bounded rule-based M5 adaptation, original M6 matched-seed experiments and the v1.1 native desktop. It does **not** support an empirical Bengaluru forecast, a trained ML model, production agent maps, legally certified ward boundaries, a complete 10,000-person 12/24-month run or fresh-Windows acceptance.
+**Verdict: Ready to draft with explicit qualifications.** The existing material supports a factual report on an implemented, tested **synthetic** agent-based economy, provisional offline Bengaluru GIS pilot, bounded rule-based M5 adaptation, original M6 matched-seed experiments and the native desktop through v1.2.1. It does **not** support an empirical Bengaluru forecast, a trained ML model, production agent maps, legally certified ward boundaries, a complete 10,000-person 12/24-month run or fresh-Windows acceptance.
 
 This verdict concerns **drafting readiness**, not completion of all research/deployment validation. The report can be drafted from the evidence maps without inventing missing measurements. See `CHAPTER_EVIDENCE_MAP.md` for chapter placement and `OUTSTANDING_EVIDENCE.md` for gates. Stages 1–5 remain preparation notes, not polished final prose.
 
@@ -12,9 +12,9 @@ This verdict concerns **drafting readiness**, not completion of all research/dep
 | M4 GIS | Original seven distributed inputs, loader/audit/acceptance and four-layer desktop (`docs/M4_GEOGRAPHY.md`, `docs/M4_ACCEPTANCE.md`, E05–E08, E14, E23). | Provisional repaired boundaries; two files' redistribution terms unresolved; no production agent coordinates or population density. |
 | M5 adaptation | Bounded default-off deterministic rule and one matched synthetic comparison (`docs/M5_PLAN.md`, `docs/M5_EVALUATION.md`, E09–E10). | ML fitting explicitly NO-GO; no general welfare conclusion. |
 | M6 experiments | Original 49 outputs/checkpoints, four scenarios × five seeds at 100 people/10 firms, stored reconciliations; Stage 3 independently recomputed four highlighted five-seed aggregates and counted original rows (E11–E13, E24–E25). | Synthetic descriptive intervention-minus-baseline results; 480 output rows include repeated baselines; no empirical policy effect. |
-| Desktop and performance | Current PySide6/MapLibre code, historical native acceptance and four genuine Stage 4 screenshots (E15–E20, E26–E30). | Target GUI published two reconciled months with map disabled; full target horizon/fresh OS not accepted. Screenshots show no completed simulation. |
+| Desktop and performance | v1.2 capability audit and v1.2.1 acceptance (E37–E40). | The map-enabled v1.2 target run reconciled three of twelve months. Full target horizon, clean Windows and the COM diagnostic remain open. |
 | Literature | Eleven verified academic/technical sources R01–R04 and R06–R12 with thematic synthesis. | Excluded R05 labour lead is **Partially verified**; do not cite as verified. Published planning system named UrbanSim is separate. |
-| Figures | Seven editable Mermaid sources, one original-data M6 SVG plus script, four indexed app screenshots (`11_FIGURES_AND_DIAGRAMS/figure_index.md`). | Mermaid appearance unverified; map/ward/extrusion and populated-run screenshots missing. |
+| Figures | F08 uses the original M6 CSV. F13–F15 are native v1.2.1 captures. F01–F07 and F16 are editable sources. | Render and visually review the Mermaid figures selected for submission. |
 
 ## Consistency decisions applied in Stage 6
 

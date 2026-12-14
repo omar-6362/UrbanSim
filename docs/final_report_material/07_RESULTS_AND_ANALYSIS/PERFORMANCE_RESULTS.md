@@ -39,3 +39,8 @@ An exact small-output comparison at 100 people/10 firms matched state, ordered j
 `docs/M7.5_DESKTOP_GUIDE.md` separately records **full default-scale** 100-person/10-firm/5-position/12-month GUI runs of **9 min 17 sec** and **13 min 17 sec** on the existing host; the latter occurred during concurrent build/tests. These are complete default-horizon runs, not the 10,000-person target, and are not directly comparable with isolated engine-month timings above.
 
 No documented target-scale 24-month duration, complete 12-month target GUI duration, hardware-normalized scaling law or full-run memory peak exists. Avoid extrapolation.
+
+
+## Later map-enabled target evidence
+
+The v1.2 native probe used seed 2026, 10,000 individuals, 2,500 households, 500 firms and 20 positions per firm, with the map active and optional economic modules off. It initialized in 1.089 s and published three reconciled closes out of twelve. The three publication intervals were 64.783, 98.209 and 94.334 s. Cooperative cancellation preserved those closes at 300.115 s from Start. The largest observed GUI heartbeat gap was 743 ms. These timings include publication effects, have no measured peak memory, and do not establish a full-horizon time or a speedup against the map-disabled v1.1 run. v1.2.1 did not repeat this target workload. [Target-scale record](../../v1.2/V1_2_CLOSEOUT.md)

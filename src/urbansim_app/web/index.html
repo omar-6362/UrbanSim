@@ -16,6 +16,18 @@
 
   <section class="layer-panel glass" aria-label="Map layers">
     <div class="panel-heading"><span class="eyebrow">MAP LAYERS</span><span class="live-dot"></span></div>
+    <label for="ward-overlay" class="eyebrow">PUBLISHED WARD OVERLAY</label>
+    <select id="ward-overlay">
+      <option value="">Source geography</option>
+      <option value="households">Household distribution</option>
+      <option value="individuals">Population distribution</option>
+      <option value="firms">Firm distribution</option>
+      <option value="population_per_km2">Population density</option>
+      <option value="employed_residents">Employment · resident ward</option>
+      <option value="workplace_jobs">Employment · workplace ward</option>
+      <option value="firms_per_km2">Firm concentration</option>
+    </select>
+    <div id="ward-legend" class="ward-legend" aria-live="polite" hidden></div>
     <label class="layer-row"><input id="wards-toggle" type="checkbox" checked><span class="swatch ward"></span><span>Ward boundaries</span><span class="count">8</span></label>
     <label class="layer-row"><input id="roads-toggle" type="checkbox" checked><span class="swatch road"></span><span>OSM roads</span><span class="count">1,906</span></label>
     <label class="layer-row"><input id="landuse-toggle" type="checkbox"><span class="swatch land"></span><span>OSM land use</span><span class="count">349</span></label>
@@ -29,7 +41,6 @@
     <div class="legend-item"><span class="legend-land"></span>Tagged OSM land use</div>
     <div class="legend-item"><span class="legend-building"></span>Flat footprint outline</div>
     <button id="reset-layers" class="reset-layers" type="button">Restore default layers</button>
-    <div id="agent-coverage" class="panel-foot">No agent locations are assigned to the map. Population density is unavailable.</div>
   </section>
 
   <section class="search-box glass" aria-label="Geographical search">

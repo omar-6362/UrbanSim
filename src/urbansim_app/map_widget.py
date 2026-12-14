@@ -215,9 +215,22 @@ class MapWorkspace(QWidget):
         if self.web_view is not None:
             self.web_view.page().runJavaScript(f"window.UrbanSimMap?.setTheme({json.dumps(theme)})")
 
+    def set_ward_summary(self, payload: dict | None) -> None:
+        if self._shutting_down:
+            return
+        self._ward_summary_json = json.dumps(payload, allow_nan=False)
+        if hasattr(self, "_bridge"):
+            self._bridge.set_ward_summary(self._ward_summary_json)
+
     def clear_selection(self) -> None:
         if self.web_view is not None:
             self.web_view.page().runJavaScript("window.UrbanSimMap?.clearSelection()")
+
+    def focus_ward(self, ward_id: int, callback) -> None:
+        if self.web_view is None:
+            callback(False)
+        else:
+            self.web_view.page().runJavaScript(f"window.UrbanSimMap?.focusWard({int(ward_id)})", callback)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API override.
         super().resizeEvent(event)
@@ -239,6 +252,7 @@ class MapWorkspace(QWidget):
     def _build_web_view(self) -> None:
         self._web_view = QWebEngineView(self)
         self._web_view.setObjectName("MapLibreView")
+        self._web_view.destroyed.connect(self._web_view_destroyed)
         profile = QWebEngineProfile(self)
         self._request_interceptor = _OfflineRequestInterceptor(self)
         profile.setUrlRequestInterceptor(self._request_interceptor)
@@ -266,6 +280,7 @@ class MapWorkspace(QWidget):
         )
         self._channel = QWebChannel(self._web_view.page())
         self._bridge = GeoFeatureBridge(repository, self._channel)
+        self._bridge.set_ward_summary(getattr(self, "_ward_summary_json", "null"))
         self._bridge.feature_inspected.connect(self.feature_selected)
         self._bridge.selection_cleared.connect(self.selection_cleared)
         self._channel.registerObject("geoBridge", self._bridge)
@@ -303,6 +318,12 @@ class MapWorkspace(QWidget):
 
     def begin_shutdown(self) -> None:
         self._shutting_down = True
+        if self.web_view is not None:
+            # The view owns the page. Dispose of both while their profile is alive.
+            self.web_view.deleteLater()
         if self._worker is not None:
             self._worker.requestInterruption()
             self._worker.quit()
+
+    def _web_view_destroyed(self) -> None:
+        self._web_view = None

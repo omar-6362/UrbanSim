@@ -49,6 +49,64 @@ let buildingRenderMs = null;
 let buildingAddedAt = null;
 let buildingsAdded = false;
 let wardFeatures;
+let wardSummary = null;
+const wardOverlay = document.getElementById("ward-overlay");
+const wardLegend = document.getElementById("ward-legend");
+const overlayUnits = {
+  households: "households", individuals: "people", firms: "firms",
+  population_per_km2: "people/km²", employed_residents: "employed residents",
+  workplace_jobs: "workplace jobs", firms_per_km2: "firms/km²",
+};
+
+function updateWardOverlay() {
+  const metric = wardOverlay.value;
+  wardLegend.hidden = !metric;
+  wardLegend.replaceChildren();
+  const dark = activeTheme === "dark";
+  const base = ["match", ["get", "ward_id"], [1, 3, 5, 46],
+    dark ? "#10283B" : "#E0EDF2", dark ? "#101D31" : "#E8EFF5"];
+  const ready = Boolean(metric && wardSummary?.wards.length && layerState.wards);
+  let fill = base;
+  if (ready) {
+    const shades = dark ? ["#203950", "#20627A", "#178EAA", "#32D9EC", "#505063"]
+      : ["#DCEAF1", "#A2DDE4", "#53AEC4", "#187188", "#9B96A3"];
+    const groups = shades.map(() => []);
+    const maximum = wardSummary.wards.reduce((highest, ward) => Math.max(highest, ward[metric] ?? 0), 0);
+    for (const ward of wardSummary.wards) {
+      const value = ward[metric];
+      const band = value == null ? 4 : value === 0 ? 0 : Math.min(3, Math.ceil(value / maximum * 3));
+      groups[band].push(ward.ward_id);
+    }
+    fill = expressionColor("ward_id", groups.flatMap((ids, index) => ids.length ? [[ids, shades[index]]] : []), shades[4]);
+    wardLegend.append(document.createTextNode(`Synthetic · ${wardSummary.month} · ${overlayUnits[metric]}`));
+    const density = metric.endsWith("_km2");
+    const format = (value) => density
+      ? value.toLocaleString(undefined, { maximumSignificantDigits: 4 })
+      : Math.floor(value).toLocaleString();
+    const edges = [0, maximum / 3, maximum * 2 / 3, maximum];
+    const labels = ["0", ...edges.slice(1).map((upper, i) => `>${format(edges[i])} to ${format(upper)}`),
+      "Unavailable"];
+    for (const [index, ids] of groups.entries()) {
+      if (!ids.length) continue;
+      const row = document.createElement("div");
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.backgroundColor = shades[index];
+      row.append(swatch, labels[index]);
+      wardLegend.append(row);
+    }
+    if (maximum) wardLegend.append(document.createTextNode(density
+      ? "Scale relative to this close. Density bounds are rounded."
+      : "Scale relative to this close."));
+  } else if (metric) {
+    wardLegend.textContent = layerState.wards ? "No published synthetic ward results for this close."
+      : "Show ward boundaries to see this overlay.";
+  }
+  if (map.getLayer("ward-fill")) {
+    map.setPaintProperty("ward-fill", "fill-color", fill);
+    map.setPaintProperty("ward-fill", "fill-opacity", ready ? 0.83 : 0.55);
+  }
+}
 
 function expressionColor(field, entries, fallback) {
   return ["match", ["get", field], ...entries.flatMap(([keys, value]) => [keys, value]), fallback];
@@ -196,6 +254,7 @@ function setLayerVisible(name, visible) {
   for (const id of selectionIds) {
     if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visible && selectedFeature?.layer === name ? "visible" : "none");
   }
+  if (name === "wards") updateWardOverlay();
   updateStatus();
 }
 
@@ -250,7 +309,7 @@ function setTheme(theme) {
   if (!map.getLayer("ward-fill")) return;
   const palette = colors[theme];
   map.setPaintProperty("background", "background-color", palette.background);
-  map.setPaintProperty("ward-fill", "fill-color", ["match", ["get", "ward_id"], [1, 3, 5, 46], theme === "dark" ? "#10283B" : "#E0EDF2", theme === "dark" ? "#101D31" : "#E8EFF5"]);
+  updateWardOverlay();
   map.setPaintProperty("ward-outline-halo", "line-color", palette.wardLine);
   map.setPaintProperty("ward-outline", "line-color", theme === "dark" ? "#27E6F3" : "#087C91");
   map.setPaintProperty("landuse-fill", "fill-color", ["case",
@@ -347,7 +406,8 @@ function handleMapClick(event) {
   if (layerState.wards) layers.push("ward-fill");
   const features = map.queryRenderedFeatures(event.point, { layers });
   if (!features.length) { clearSelection(); return; }
-  const feature = features.find((item) => featureLayer(item));
+  const ward = wardOverlay.value && features.find((item) => featureLayer(item) === "wards");
+  const feature = ward || features.find((item) => featureLayer(item));
   const layer = feature && featureLayer(feature);
   const id = feature?.properties?.spatial_id;
   if (layer && id !== undefined && id !== null) selectFeature(layer, String(id));
@@ -387,6 +447,12 @@ function connectBridge() {
   if (!window.qt?.webChannelTransport || !window.QWebChannel) return;
   new QWebChannel(qt.webChannelTransport, (channel) => {
     geoBridge = channel.objects.geoBridge;
+    const receiveSummary = (payload) => {
+      wardSummary = JSON.parse(payload);
+      updateWardOverlay();
+    };
+    geoBridge.ward_summary_changed.connect(receiveSummary);
+    geoBridge.wardSummary(receiveSummary);
     geoBridge.feature_inspected.connect((record) => {
       if (selectedFeature?.layer === record.layer && selectedFeature?.featureId === record.feature_id) {
         document.body.dataset.selectedFeature = record.feature_id;
@@ -403,6 +469,14 @@ function setCamera(mode) {
 }
 
 document.getElementById("wards-toggle").addEventListener("change", (event) => setLayerVisible("wards", event.target.checked));
+wardOverlay.addEventListener("change", () => {
+  if (wardOverlay.value && !layerState.wards) {
+    document.getElementById("wards-toggle").checked = true;
+    setLayerVisible("wards", true);
+  } else {
+    updateWardOverlay();
+  }
+});
 document.getElementById("roads-toggle").addEventListener("change", (event) => setLayerVisible("roads", event.target.checked));
 document.getElementById("landuse-toggle").addEventListener("change", (event) => setLayerVisible("landuse", event.target.checked));
 document.getElementById("buildings-toggle").addEventListener("change", (event) => setLayerVisible("buildings", event.target.checked));
@@ -419,6 +493,7 @@ document.getElementById("reset-camera").addEventListener("click", () => {
   map.easeTo({ ...camera, pitch: 52, bearing: -10, duration: 480 });
 });
 document.getElementById("reset-layers").addEventListener("click", () => {
+  wardOverlay.value = "";
   document.getElementById("extrusion-toggle").checked = false;
   const defaults = { wards: true, roads: true, landuse: false, buildings: false };
   for (const [name, visible] of Object.entries(defaults)) {
@@ -452,6 +527,7 @@ map.on("load", async () => {
     wardFeatures = await wards.json();
     const data = await response.json();
     addBaseLayers(data);
+    updateWardOverlay();
     map.on("idle", () => {
       if (initialRenderMs === null) {
         initialRenderMs = performance.now() - startedAt;
@@ -474,6 +550,15 @@ connectBridge();
 window.UrbanSimMap = {
   setTheme,
   clearSelection,
+  focusWard: (wardId) => {
+    const featureId = `ward:${wardId}`;
+    if (!geoBridge || !map.getLayer("ward-fill") ||
+        !wardFeatures.features.some((feature) => feature.properties.spatial_id === featureId)) return false;
+    document.getElementById("wards-toggle").checked = true;
+    setLayerVisible("wards", true);
+    selectFeature("wards", featureId);
+    return true;
+  },
   resize: () => map.resize(),
   metrics: () => ({
     initialRenderMs,
@@ -485,6 +570,9 @@ window.UrbanSimMap = {
     pitch: map.getPitch(),
     bearing: map.getBearing(),
     layerState: { ...layerState },
+    wardOverlay: wardOverlay.value,
+    spatialMonth: wardSummary?.month ?? null,
+    wardFill: map.getPaintProperty("ward-fill", "fill-color"),
     visibleLayers: {
       wards: map.getLayoutProperty("ward-fill", "visibility") !== "none",
       roads: map.getLayoutProperty("road-core", "visibility") !== "none",
