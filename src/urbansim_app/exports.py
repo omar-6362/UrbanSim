@@ -6,14 +6,16 @@ import csv
 import io
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from uuid import UUID
 
 from urbansim.economy.model import CONFIG_VERSION, SOFTWARE_VERSION, EconomyConfig, GovernmentConfig
+from urbansim_app import __version__ as DESKTOP_VERSION
 from urbansim_app.simulation_worker import MonthlySnapshot
+from urbansim_app.module_settings import RunModules
 
 
 def _json_scalar(value: object) -> object:
@@ -60,11 +62,18 @@ def simulation_export(
     *,
     selected_index: int | None = None,
     csv_format: bool = False,
+    run_status: str | None = None,
+    modules: RunModules = RunModules(),
+    operations: tuple = (),
+    execution_failure: str | None = None,
 ) -> str:
     """Export all available months or one selected month of the active run."""
     if not history:
         raise ValueError("Complete at least one month before exporting results.")
+    if selected_index is not None and not 0 <= selected_index < len(history):
+        raise ValueError("Select an available month before exporting.")
     configuration = {"economy": asdict(config), "government": asdict(government) if government else None}
+    configuration.update(asdict(modules))
     run = {
         "schema_version": 1,
         "source": "UrbanSim desktop synthetic simulation",
@@ -73,23 +82,47 @@ def simulation_export(
         "seed": config.seed,
         "months_configured": config.months,
         "months_completed": len(history),
+        "run_id": history[0].run_id,
+        "exported_at": datetime.now(UTC).isoformat(),
+        "run_status": run_status or ("completed" if len(history) == config.months else "unavailable"),
     }
     if csv_format:
         output = io.StringIO(newline="")
         context = {**run, "configuration_json": json.dumps(configuration, default=_json_scalar, allow_nan=False)}
         writer = csv.DictWriter(output, [*context, "month_number", "month", *monthly_summary(history[0])])
         writer.writeheader()
-        for number, month in enumerate(history, 1):
-            writer.writerow({**context, "month_number": number, "month": month.month.isoformat(), **monthly_summary(month)})
+        indices = range(len(history)) if selected_index is None else (selected_index,)
+        for index in indices:
+            month = history[index]
+            writer.writerow({**context, "month_number": index + 1, "month": month.month.isoformat(), **monthly_summary(month)})
         return output.getvalue()
 
-    if selected_index is not None and not 0 <= selected_index < len(history):
-        raise ValueError("Select an available month before exporting.")
     indices = range(len(history)) if selected_index is None else [selected_index]
     return json_text({
         **run,
         "scope": "history" if selected_index is None else "selected_month",
         "configuration": configuration,
+        "financial_operations": [asdict(record) for record in operations],
+        "provenance": {
+            "application": "UrbanSim desktop",
+            "application_version": DESKTOP_VERSION,
+            "configuration_fingerprint": history[0].configuration_fingerprint,
+            "execution_failure": execution_failure,
+            "enabled_modules": {
+                "government": government is not None,
+                "dynamic_pricing": config.dynamic_price_config is not None,
+                "adaptive_behavior": config.adaptive_behavior_enabled,
+                "banking_operations": modules.banking is not None,
+                "configured_external_trade": modules.trade is not None,
+                "configured_shocks": bool(modules.shocks),
+            },
+            "published_history_validation": {
+                "ledger_reconciled": all(month.ledger_reconciled for month in history),
+                "inventory_reconciled": all(month.inventory_reconciled for month in history),
+                "failed_events": sum(month.failed_events for month in history),
+                "rejected_events": sum(month.rejected_events for month in history),
+            },
+        },
         "units": {
             "paise": "INR minor units, 100 paise = INR 1; nominal price fields are per product unit",
             "units": "physical product units",
@@ -114,3 +147,7 @@ def write_new_export(path: Path, contents: str) -> None:
     except OSError:
         path.unlink(missing_ok=True)
         raise
+
+
+def save_export(path: Path, serialize) -> None:
+    write_new_export(path, serialize())

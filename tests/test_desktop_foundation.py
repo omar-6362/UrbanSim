@@ -117,6 +117,7 @@ def test_sidebars_collapse_independently_and_workspace_expands(window, applicati
 
 
 def test_navigation_and_theme_switch_keep_the_same_workspace(window, application):
+    window.set_theme("dark")
     workspace = window.central_workspace
     window._navigation_buttons["Experiments"].click()
     assert window.section_label.text() == "EXPERIMENTS"
@@ -165,7 +166,7 @@ def test_workspace_content_stays_reachable_when_resized(window, application):
         application.processEvents()
         assert window.workspace_stack.currentWidget() is panel
         scroll = panel.findChild(QScrollArea, "PanelScroll")
-        assert scroll.horizontalScrollBar().maximum() == 0
+        assert scroll.horizontalScrollBar().maximum() == 0, name
         assert scroll.verticalScrollBar().maximum() > 0
         scroll.ensureWidgetVisible(target, 0, 0)
         application.processEvents()
@@ -491,6 +492,11 @@ def test_map_search_inspector_selection_and_layer_reset(window):
     assert _run_javascript(window, "window.UrbanSimMap.metrics().zoom") > initial_zoom + 0.1
     labels = {label.text() for label in window.infrastructure.findChildren(QLabel)}
     assert {"26,615", "Google Open Buildings v3", "WARD COVERAGE"} <= labels
+    window.infrastructure._request_spatial("nodes")
+    _wait_until(lambda: "Containing ward: 1" in window.infrastructure.spatial_result.text(), timeout=10)
+    assert "EPSG:32643" in window.infrastructure.spatial_result.text()
+    window.infrastructure._request_spatial("footprints")
+    _wait_until(lambda: "Ward 1:" in window.infrastructure.spatial_result.text(), timeout=10)
     window.resize(window.minimumSize())
     window._navigation_buttons["Infrastructure"].click()
     QApplication.processEvents()

@@ -1,0 +1,8 @@
+flowchart LR
+    Ward[Provisional ward geometry and indicator sources] --> Pilot[Eight-ward South pilot]
+    OSM[OpenStreetMap roads and land use] --> Pilot
+    Buildings[Google Open Buildings footprints] --> Pilot
+    Pilot --> Projected[EPSG:32643 for metric queries]
+    Pilot --> GeoJSON[EPSG:4326 display data]
+    GeoJSON --> Map[Local MapLibre layer controls and source inspection]
+    Projected --> Lookup[Containing ward and nearby graph nodes]

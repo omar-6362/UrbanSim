@@ -499,6 +499,10 @@ class MinimalEconomySimulation:
     def metrics(self) -> tuple[MonthlyMetrics, ...]:
         return tuple(self._metrics)
 
+    def closed_month(self, month: datetime) -> MonthlyClose[object] | None:
+        """Retrieve an existing immutable close without copying run history."""
+        return next((close for close in self._closes if close.month == month), None)
+
     @property
     def bank_position(self) -> BankPosition:
         if self.banking_config is None:
@@ -516,7 +520,7 @@ class MinimalEconomySimulation:
         if self.banking_config is None:
             raise BankingError("banking is not configured for this simulation")
         at = self.scheduler.clock.current_month
-        event_id = self._event_id(at, "loan_origination", str(loan_id))
+        event_id = self.loan_origination_event_id(loan_id, at)
         transaction_id = stable_id(event_id, "journal")
         fingerprint = self._fingerprint(
             "loan_origination", loan_id, firm_id, principal_paise,
@@ -528,6 +532,10 @@ class MinimalEconomySimulation:
             event_id, transaction_id, fingerprint,
         )
         return self._apply_banking_plan(plan)
+
+    def loan_origination_event_id(self, loan_id: UUID, originated_at: datetime) -> UUID:
+        """Resolve the origination link for an existing loan contract."""
+        return self._event_id(originated_at, "loan_origination", str(loan_id))
 
     def recover_defaulted_loan(
         self,

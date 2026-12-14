@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from time import monotonic
 
-from PySide6.QtCore import Qt, QStandardPaths, QThread, QTimer
+from PySide6.QtCore import Qt, QSignalBlocker, QStandardPaths, QThread, QTimer
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,6 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QStackedWidget,
     QSplitter,
     QToolButton,
@@ -28,8 +32,11 @@ from PySide6.QtWidgets import (
 )
 
 from urbansim_app.dashboard_views import ConfigurationPanel, EconomicDashboard, ExperimentDashboard, InfrastructurePanel
-from urbansim_app.exports import json_text, simulation_export, write_new_export
-from urbansim_app.map_widget import MapWorkspace
+from urbansim_app.exports import json_text, save_export, simulation_export
+from urbansim_app.data_paths import DATA_ROOT
+from urbansim_app.diagnostics import Check, DiagnosticsDialog, environment_checks
+from urbansim_app.map_widget import MapWorkspace, WEBENGINE_IMPORT_ERROR
+from urbansim_app.module_settings import RunModules
 from urbansim_app.simulation_worker import MonthlySnapshot, SimulationWorker
 from urbansim_app.theme import ThemeName, apply_theme
 
@@ -59,6 +66,13 @@ class MainWindow(QMainWindow):
         self._simulation_history: list[MonthlySnapshot] = []
         self._simulation_config = None
         self._government_config = None
+        self._modules = RunModules()
+        self._finance_records = {}
+        self._export_pool = None
+        self._pending_export = None
+        self._diagnostic_future = None
+        self._diagnostics_dialog = None
+        self._export_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
         self._simulation_status = "uninitialized"
         self._shutting_down = False
 
@@ -86,7 +100,9 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         self.export_history_action = file_menu.addAction("Export simulation history…", self._export_history)
         self.export_month_action = file_menu.addAction("Export selected month…", self._export_month)
-        self.export_experiment_action = file_menu.addAction("Export M6 comparison…", self._export_experiment)
+        self.export_experiment_action = file_menu.addAction("Export experiment comparison…", self._export_experiment)
+        file_menu.addAction("Export accepted configuration…", self._export_effective_configuration)
+        file_menu.addAction("Export current inspection…", self._export_inspection)
         for action in (self.export_history_action, self.export_month_action, self.export_experiment_action):
             action.setEnabled(False)
         file_menu.addSeparator()
@@ -112,6 +128,7 @@ class MainWindow(QMainWindow):
         self.light_theme_action.triggered.connect(lambda: self.set_theme("light"))
 
         help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction("Diagnostics…", self._show_diagnostics)
         about_action = QAction("About UrbanSim", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -142,7 +159,7 @@ class MainWindow(QMainWindow):
         self.content_splitter.addWidget(self.timeline)
         self.content_splitter.setStretchFactor(0, 1)
         self.content_splitter.setStretchFactor(1, 0)
-        self.content_splitter.setSizes([720, 136])
+        self.content_splitter.setSizes([690, 166])
         self.setCentralWidget(self.content_splitter)
 
     def _sidebar_button(self, action: QAction, arrow: Qt.ArrowType, label: str) -> QToolButton:
@@ -268,6 +285,8 @@ class MainWindow(QMainWindow):
         self.infrastructure = InfrastructurePanel()
         self.map_widget.infrastructure_ready.connect(self.infrastructure.show_coverage)
         self.map_widget.infrastructure_failed.connect(self.infrastructure.show_error)
+        self.infrastructure.spatial_requested.connect(self.map_widget.request_lookup)
+        self.map_widget.lookup_ready.connect(self.infrastructure.show_spatial_result)
         if self.map_widget.web_view is None:
             self.infrastructure.show_error("Install the desktop map dependencies.")
         self.workspace_stack.addWidget(self.infrastructure)
@@ -278,7 +297,11 @@ class MainWindow(QMainWindow):
         self.experiment_dashboard.comparison_changed.connect(self.export_experiment_action.setEnabled)
         self.workspace_stack.addWidget(self.experiment_dashboard)
         self.configuration_panel = ConfigurationPanel()
-        self.configuration_panel.initialize_requested.connect(self._initialize_simulation)
+        self.configuration_panel.run_requested.connect(self._initialize_simulation)
+        self.experiment_dashboard.controls.config_provider = lambda: self.configuration_panel.configuration()[0]
+        self.experiment_dashboard.controls.can_start = lambda: self._simulation_status not in {
+            "running", "pausing", "initializing", "cancelling"
+        } and not self._simulation_worker.is_waiting_in_month()
         self.workspace_stack.addWidget(self.configuration_panel)
         layout.addWidget(self.workspace_stack, 1)
         return panel
@@ -366,8 +389,8 @@ class MainWindow(QMainWindow):
     def _build_timeline(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("TimelinePanel")
-        panel.setMinimumHeight(112)
-        panel.setMaximumHeight(184)
+        panel.setMinimumHeight(150)
+        panel.setMaximumHeight(220)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 10, 16, 12)
         layout.setSpacing(8)
@@ -377,6 +400,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("Kicker")
         self.month_label = QLabel("No simulation loaded")
         self.month_label.setObjectName("PanelTitle")
+        self.month_label.setWordWrap(True)
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.month_label)
@@ -387,6 +411,10 @@ class MainWindow(QMainWindow):
         self.pause_button = QPushButton("Pause")
         self.step_button = QPushButton("Step")
         self.reset_button = QPushButton("Reset")
+        self.reset_button.setToolTip(
+            "Cancel stops execution and keeps published months. Reset starts a fresh run with the accepted "
+            "settings and clears the previous history."
+        )
         self.play_button.setObjectName("PrimaryButton")
         self.play_button.setAccessibleName("Start or resume simulation")
         self.play_button.setEnabled(False)
@@ -412,7 +440,60 @@ class MainWindow(QMainWindow):
         self.simulation_status.setObjectName("MutedText")
         controls.addWidget(self.simulation_status)
         layout.addLayout(controls)
+
+        history = QHBoxLayout()
+        self.history_label = QLabel()
+        self.history_label.setWordWrap(True)
+        self.history_label.setObjectName("MutedText")
+        layout.addWidget(self.history_label)
+        self.previous_month_button = QPushButton("Previous")
+        self.next_month_button = QPushButton("Next")
+        self.latest_month_button = QPushButton("Latest")
+        self.history_slider = QSlider(Qt.Orientation.Horizontal)
+        self.history_slider.setTracking(False)
+        self.history_slider.setAccessibleName("Inspect published simulation month")
+        self.history_slider.valueChanged.connect(self.dashboard.month_selector.setCurrentIndex)
+        self.previous_month_button.clicked.connect(lambda: self._move_history(-1))
+        self.next_month_button.clicked.connect(lambda: self._move_history(1))
+        self.latest_month_button.clicked.connect(
+            lambda: self.dashboard.month_selector.setCurrentIndex(len(self._simulation_history) - 1)
+        )
+        history.addWidget(self.previous_month_button)
+        history.addWidget(self.history_slider, 1)
+        history.addWidget(self.next_month_button)
+        history.addWidget(self.latest_month_button)
+        layout.addLayout(history)
+        self.dashboard.month_selector.currentIndexChanged.connect(self._sync_history_timeline)
+        self._sync_history_timeline()
         return panel
+
+    def _move_history(self, step: int) -> None:
+        index = self.dashboard.month_selector.currentIndex() + step
+        if 0 <= index < len(self._simulation_history):
+            self.dashboard.month_selector.setCurrentIndex(index)
+
+    def _sync_history_timeline(self) -> None:
+        index = self.dashboard.month_selector.currentIndex()
+        count = len(self._simulation_history)
+        selected = 0 <= index < count
+        with QSignalBlocker(self.history_slider):
+            self.history_slider.setRange(0, max(0, count - 1))
+            self.history_slider.setValue(max(0, index))
+        self.history_slider.setEnabled(count > 1)
+        self.previous_month_button.setEnabled(selected and index > 0)
+        can_advance = selected and index < count - 1
+        self.next_month_button.setEnabled(can_advance)
+        self.latest_month_button.setEnabled(can_advance)
+        if not selected:
+            self.history_label.setText("Published history appears after the first monthly close.")
+            return
+        month = self._simulation_history[index].month
+        latest = self._simulation_history[-1].month
+        label = "Historical" if can_advance else "Inspecting"
+        self.history_slider.setAccessibleDescription(f"Month {index + 1} of {count}, {month:%B %Y}")
+        self.history_label.setText(
+            f"{label} month {index + 1} · {month:%b %Y}    |    Latest close {count} · {latest:%b %Y}"
+        )
 
     def _build_simulation_worker(self) -> None:
         """Keep the engine and its monthly timer off the GUI thread."""
@@ -429,20 +510,60 @@ class MainWindow(QMainWindow):
         self._execution_clock.timeout.connect(self._refresh_execution_label)
         self._shutdown_clock = QTimer(self, interval=50)
         self._shutdown_clock.timeout.connect(self._check_shutdown)
+        self._export_clock = QTimer(self, interval=50)
+        self._export_clock.timeout.connect(self._poll_export)
+        self._diagnostic_clock = QTimer(self, interval=100)
+        self._diagnostic_clock.timeout.connect(self._poll_diagnostics)
         self._simulation_worker.initialized.connect(self._simulation_initialized)
+        self._simulation_worker.modules_accepted.connect(self._modules_accepted)
+        self.dashboard.finance_panel.lookup.connect(self._request_finance)
+        self.dashboard.finance_panel.submit.connect(self._submit_finance)
+        self._simulation_worker.finance_ready.connect(self.dashboard.finance_panel.show_report)
+        self._simulation_worker.command_finished.connect(self._finance_finished)
         self._simulation_worker.month_completed.connect(self._month_completed)
         self._simulation_worker.completed.connect(self._simulation_completed)
         self._simulation_worker.failed.connect(self._simulation_failed)
+        self._simulation_worker.failure_details.connect(self.dashboard.set_failure_details)
+        self._simulation_worker.detail_ready.connect(self.dashboard.show_entity_detail)
+        self.dashboard.detail_requested.connect(self._request_entity_detail)
         self._simulation_thread.start()
 
-    def _initialize_simulation(self, config, government_config) -> None:
+    def _initialize_simulation(self, config, government_config, modules=RunModules()) -> None:
+        if self.experiment_dashboard.controls.is_running():
+            self.statusBar().showMessage("Wait for the experiment to finish before initializing a simulation.", 5000)
+            return
         if self._shutting_down or self._simulation_status in {"running", "initializing", "pausing", "paused", "cancelling"}:
             return
         self._simulation_worker.clear_initialization_cancel()
         self._update_simulation_status("initializing", 0, config.months)
-        self._simulation_worker.initialize_requested.emit(config, government_config)
+        self._simulation_worker.initialize_modules_requested.emit(config, government_config, modules)
+
+    def _modules_accepted(self, modules, run_id):
+        self._modules = modules
+        self._finance_records.clear()
+        self.dashboard.finance_panel.set_run(run_id)
+
+    def _request_finance(self, request):
+        if self._simulation_worker.is_waiting_in_month():
+            self.dashboard.finance_panel.show_report(request, "Resume or finish this step to inspect an idle boundary.")
+        else:
+            self._simulation_worker.finance_requested.emit(request)
+
+    def _submit_finance(self, run_id, command):
+        if self.experiment_dashboard.controls.is_running() or self._simulation_worker.is_waiting_in_month():
+            self.dashboard.finance_panel.reject_pending("Confirm operations only at an idle month boundary.")
+            return
+        self._simulation_worker.command_requested.emit(run_id, command, len(self._simulation_history))
+
+    def _finance_finished(self, run_id, record):
+        if self.dashboard.finance_panel.run_id == run_id:
+            self._finance_records.setdefault(record.command.token, record)
+            self.dashboard.finance_panel.show_operation(run_id, record)
 
     def _start_or_resume_simulation(self) -> None:
+        if self.experiment_dashboard.controls.is_running():
+            self.statusBar().showMessage("Wait for the experiment to finish before advancing the simulation.", 5000)
+            return
         if not self._shutting_down and self._simulation_status in {"ready", "paused"}:
             self.play_button.setEnabled(False)
             self.step_button.setEnabled(False)
@@ -455,6 +576,9 @@ class MainWindow(QMainWindow):
             self._simulation_worker.pause_requested.emit()
 
     def _step_simulation(self) -> None:
+        if self.experiment_dashboard.controls.is_running():
+            self.statusBar().showMessage("Wait for the experiment to finish before stepping.", 5000)
+            return
         if not self._shutting_down and self._simulation_status in {"ready", "paused"}:
             self.play_button.setEnabled(False)
             self.step_button.setEnabled(False)
@@ -474,6 +598,9 @@ class MainWindow(QMainWindow):
             self._update_simulation_status("cancelling", self.progress.value(), self.progress.maximum())
             self._simulation_worker.cancel_requested.emit()
             return
+        if self.experiment_dashboard.controls.is_running():
+            self.statusBar().showMessage("Wait for the experiment to finish before resetting the simulation.", 5000)
+            return
         self._simulation_worker.clear_initialization_cancel()
         self._simulation_worker.reset_requested.emit()
 
@@ -484,12 +611,13 @@ class MainWindow(QMainWindow):
         self._government_config = government_config
         self._simulation_history.clear()
         self.dashboard.clear_history()
+        self._sync_history_timeline()
         self.export_history_action.setEnabled(False)
         self.export_month_action.setEnabled(False)
         self.progress.setRange(0, config.months)
         self.progress.setValue(0)
         self.month_label.setText(f"Month 0 of {config.months}")
-        self.configuration_panel.set_active_configuration(config, government_config)
+        self.configuration_panel.set_active_configuration(config, government_config, self._modules)
         self.configuration_panel.initialize_button.setEnabled(True)
         self.statusBar().showMessage("Simulation initialized with the selected seed and configuration", 5000)
 
@@ -499,11 +627,18 @@ class MainWindow(QMainWindow):
         follow_latest = self.dashboard.month_selector.currentIndex() in (-1, len(self._simulation_history) - 1)
         self._simulation_history.append(snapshot)
         self.dashboard.set_history(self._simulation_history, follow_latest=follow_latest)
+        self._sync_history_timeline()
         self.export_history_action.setEnabled(True)
         self.export_month_action.setEnabled(True)
         self.progress.setRange(0, total)
         self.progress.setValue(count)
         self.month_label.setText(f"Month {count} of {total} · {snapshot.month.strftime('%b %Y')}")
+
+    def _request_entity_detail(self, request) -> None:
+        if self._simulation_status in {"running", "pausing", "initializing", "cancelling"} or self._simulation_worker.is_waiting_in_month():
+            self.dashboard.show_entity_detail(request, "Inspect relationships after a completed step or at a safe month boundary.")
+        else:
+            self._simulation_worker.detail_requested.emit(request)
 
     def _export_history(self) -> None:
         self._export_simulation(selected_month=False)
@@ -516,6 +651,9 @@ class MainWindow(QMainWindow):
         # first so a month finishing during the dialog cannot change the export.
         history = tuple(self._simulation_history)
         config, government = self._simulation_config, self._government_config
+        status = self._simulation_status
+        modules, operations = self._modules, tuple(self._finance_records.values())
+        failure = self.dashboard.failure_readout.text() or None
         if not history or config is None:
             return
         index = self.dashboard.month_selector.currentIndex() if selected_month else None
@@ -524,17 +662,20 @@ class MainWindow(QMainWindow):
         name = f"urbansim-month-{index + 1:02d}.json" if selected_month else "urbansim-history.csv"
         destination = self._export_destination(name, allow_csv=not selected_month)
         if destination is not None:
-            contents = simulation_export(history, config, government, selected_index=index,
-                                         csv_format=destination.suffix.lower() == ".csv")
-            self._save_export(destination, contents)
+            serialize = partial(simulation_export, history, config, government, selected_index=index,
+                                csv_format=destination.suffix.lower() == ".csv", run_status=status,
+                                modules=modules, operations=operations, execution_failure=failure)
+            self._save_export(destination, serialize)
 
     def _export_experiment(self) -> None:
         comparison = self.experiment_dashboard.comparison
         if comparison is None:
             return
-        destination = self._export_destination("urbansim-m6-comparison.json")
+        kind = "m5" if self.experiment_dashboard.source.currentIndex() == 2 else "m6"
+        destination = self._export_destination(f"urbansim-{kind}-comparison.json")
         if destination is not None:
-            self._save_export(destination, json_text(comparison))
+            payload = {**comparison, "scope": "experiment_comparison", "exported_at": datetime.now(UTC)}
+            self._save_export(destination, partial(json_text, payload))
 
     def _export_destination(self, name: str, *, allow_csv: bool = False) -> Path | None:
         json_filter = "JSON (*.json)"
@@ -549,17 +690,137 @@ class MainWindow(QMainWindow):
             return None
         extension = ".csv" if selected_filter == csv_filter else ".json"
         path = Path(filename)
+        self._export_directory = path.parent
         if path.suffix.lower() in {".csv", ".json"}:
             return path.with_suffix(extension)
         return path.with_name(path.name + extension)
 
-    def _save_export(self, path: Path, contents: str) -> None:
+    def _save_export(self, path: Path, serialize) -> None:
+        if self._shutting_down:
+            return
+        if self._pending_export is not None:
+            self.statusBar().showMessage("Wait for the current export to finish.", 5000)
+            return
+        self._pending_export = (path, self._background_pool().submit(save_export, path, serialize))
+        self._export_clock.start()
+        self.statusBar().showMessage("Saving export…")
+
+    def _background_pool(self):
+        if self._export_pool is None:
+            self._export_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="UrbanSim report files")
+        return self._export_pool
+
+    def _show_diagnostics(self):
+        if self._diagnostics_dialog is None:
+            self._diagnostics_dialog = DiagnosticsDialog(self)
+            self._diagnostics_dialog.refresh_requested.connect(self._run_diagnostics)
+            self._diagnostics_dialog.export_requested.connect(self._export_diagnostics)
+        self._diagnostics_dialog.show()
+        self._run_diagnostics()
+
+    def _run_diagnostics(self):
+        if self._diagnostic_future is not None or self._shutting_down:
+            return
+        self._diagnostics_dialog.set_running()
+        self._diagnostic_future = self._background_pool().submit(environment_checks, DATA_ROOT, self._export_directory)
+        self._diagnostic_clock.start()
+
+    def _poll_diagnostics(self):
+        future = self._diagnostic_future
+        if future is None or not future.done():
+            return
+        self._diagnostic_future = None
+        self._diagnostic_clock.stop()
         try:
-            write_new_export(path, contents)
+            checks = future.result()
+        except Exception as error:
+            checks = (Check("Installation checks", "Failed", str(error)),)
+        if self._shutting_down:
+            return
+        workspace = self.map_widget
+        view = workspace.web_view
+        checks += (
+            Check("Qt map imports", "Passed" if view is not None else "Unavailable",
+                  WEBENGINE_IMPORT_ERROR or ("Local WebEngine view created." if view else "No WebEngine view in this session.")),
+            Check("Prepared GIS layers", workspace.data_status, workspace.map_error or "M4 source preparation."),
+            Check("Bundled map page", workspace.page_status, workspace.map_error or "Local HTML page status."),
+            Check("Archived M6 display", "Passed" if self.experiment_dashboard._archive else "Unavailable",
+                  "Saved archive files loaded for the Experiments view." if self.experiment_dashboard._archive
+                  else "Saved archive failed to load."),
+            Check("Offline isolation", "Not checked", "Use the separate --verify-offline startup command for a native application smoke check. OS traffic isolation requires separate monitoring."),
+        )
+        if view is None or workspace.page_status != "Passed":
+            self._diagnostics_dialog.show_checks(checks + (
+                Check("Rendered map", "Not applicable" if view is None else "Not checked", "Local page is unavailable or still starting."),
+            ))
+            return
+
+        def render_check(metrics):
+            if self._shutting_down:
+                return
+            data = metrics.split("|") if isinstance(metrics, str) else []
+            rendered = len(data) == 3 and data[0] == "true" and data[2] == "true"
+            self._diagnostics_dialog.show_checks(checks + (
+                Check("Rendered map", "Passed" if rendered else "Not checked",
+                      f"MapLibre rendered the map with {data[1]} current sources. Building source visibility is demand loaded."
+                      if rendered else "No rendered-map confirmation at the time sampled."),
+            ))
+
+        view.page().runJavaScript(
+            "(() => { const m = window.UrbanSimMap?.metrics(); return m ? "
+            "[m.loaded, m.sourceCount, m.bridgeReady].join('|') : ''; })()", render_check,
+        )
+
+    def _export_diagnostics(self, checks):
+        self._export_record("urbansim-diagnostics.json", "installation_diagnostics", {"checks": checks})
+
+    def _export_record(self, filename, scope, data):
+        from urbansim_app import __version__
+
+        payload = {"schema_version": 1, "scope": scope, "application_version": __version__,
+                   "exported_at": datetime.now(UTC), **data}
+        destination = self._export_destination(filename)
+        if destination is not None:
+            self._save_export(destination, partial(json_text, payload))
+
+    def _export_effective_configuration(self):
+        run_id = self.dashboard.finance_panel.run_id
+        if self._simulation_config is None or not run_id or self._simulation_status in {"uninitialized", "initializing", "failed"}:
+            self.statusBar().showMessage("Initialize a run to export its accepted settings.", 6000)
+            return
+        from dataclasses import asdict
+
+        self._export_record("urbansim-accepted-configuration.json", "accepted_configuration", {
+            "run_id": run_id,
+            "run_status": self._simulation_status,
+            "configuration": {
+                "economy": asdict(self._simulation_config),
+                "government": asdict(self._government_config) if self._government_config else None,
+                **asdict(self._modules),
+            },
+        })
+
+    def _export_inspection(self):
+        data = self.dashboard.inspection_report()
+        if data is None:
+            self.statusBar().showMessage("Select an entity row or inspect a finance record first.", 6000)
+            return
+        self._export_record("urbansim-inspection.json", data["inspection_scope"], data)
+
+    def _poll_export(self) -> None:
+        if self._pending_export is None:
+            return
+        path, future = self._pending_export
+        if not future.done():
+            return
+        self._pending_export = None
+        self._export_clock.stop()
+        try:
+            future.result()
         except FileExistsError:
-            QMessageBox.warning(self, "Export could not be saved", "The file already exists. Choose a new filename.")
-        except OSError as error:
-            QMessageBox.warning(self, "Export could not be saved", str(error))
+            self.statusBar().showMessage("The file already exists. Choose a new filename.", 10000)
+        except (OSError, TypeError, ValueError) as error:
+            self.statusBar().showMessage(f"Export could not be saved: {error}", 10000)
         else:
             self.statusBar().showMessage(f"Export saved to {path}", 6000)
 
@@ -570,6 +831,9 @@ class MainWindow(QMainWindow):
             return
         self._simulation_status = state
         self.dashboard.set_run_status(state)
+        self.dashboard.finance_panel.set_status(state)
+        if state == "initializing":
+            self.dashboard.finance_panel.set_run(None)
         labels = {
             "uninitialized": "Not initialized",
             "initializing": "Initializing…",
@@ -591,7 +855,9 @@ class MainWindow(QMainWindow):
             self.configuration_panel.clear_active_configuration()
             if not self._simulation_history:
                 self.progress.setValue(0)
-        if state in {"uninitialized", "cancelled"}:
+        if state == "cancelled" and self._simulation_history:
+            self.month_label.setText("Execution stopped · published history retained")
+        elif state in {"uninitialized", "cancelled"}:
             self.month_label.setText("No simulation loaded")
         elif state == "initializing":
             if not self._initialization_clock.isActive():
@@ -600,6 +866,7 @@ class MainWindow(QMainWindow):
                 self._initialization_clock.start()
                 self._simulation_history.clear()
                 self.dashboard.clear_history()
+                self._sync_history_timeline()
                 self.configuration_panel.clear_active_configuration()
                 self.export_history_action.setEnabled(False)
                 self.export_month_action.setEnabled(False)
@@ -658,7 +925,9 @@ class MainWindow(QMainWindow):
 
     def _workers_running(self) -> bool:
         map_worker = self.map_widget._worker
-        return self._simulation_thread.isRunning() or (map_worker is not None and map_worker.isRunning())
+        return (self._simulation_thread.isRunning() or (map_worker is not None and map_worker.isRunning())
+                or self._diagnostic_future is not None
+                or self._pending_export is not None or self.experiment_dashboard.controls.worker is not None)
 
     def _check_shutdown(self) -> None:
         if not self._workers_running():
@@ -670,6 +939,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API override.
         if not self._workers_running():
+            if self._export_pool is not None:
+                self._export_pool.shutdown()
+                self._export_pool = None
             super().closeEvent(event)
             return
         event.ignore()
@@ -685,6 +957,7 @@ class MainWindow(QMainWindow):
             button.setEnabled(False)
         self._simulation_worker.request_initialization_cancel()
         self._simulation_worker.request_run_cancel()
+        self.experiment_dashboard.controls.stop()
         self.map_widget.begin_shutdown()
         self._simulation_thread.quit()
         self.month_label.setText("Waiting for background work to stop safely")
@@ -707,12 +980,16 @@ class MainWindow(QMainWindow):
         self.workspace_title.setText(title)
         if page is self.map_widget:
             self.map_status.setText("OFFLINE MAP · M4 PILOT")
+            self.map_status.setToolTip("Source geography is independent of the selected simulation month.")
         elif page is self.infrastructure:
             self.map_status.setText("M4 SOURCE COVERAGE")
+            self.map_status.setToolTip("Source geography is independent of the selected simulation month.")
         elif page is self.experiment_dashboard:
-            self.map_status.setText("SAVED M6 RESULTS")
+            self.map_status.setText("SYNTHETIC EXPERIMENTS")
+            self.map_status.setToolTip("Experiments have their own month and scenario selections.")
         else:
             self.map_status.setText("SYNTHETIC SIMULATION")
+            self.map_status.setToolTip("")
         if name == "Agents and households":
             self.dashboard.tabs.setCurrentIndex(1)
         elif name == "Businesses and institutions":
@@ -729,6 +1006,7 @@ class MainWindow(QMainWindow):
     def _show_feature_details(self, details: dict) -> None:
         """Render only the validated, one-feature record returned by Python."""
         self._selected_feature = details
+        self.infrastructure.set_feature_anchor(details)
         self.inspector_icon.hide()
         self.inspector_title.setText(str(details.get("label") or "Selected map feature"))
         self.inspector_message.hide()

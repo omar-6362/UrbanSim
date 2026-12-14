@@ -48,4 +48,4 @@ Implemented: (1) demand magnitude raises/reduces configured desired demand; (2) 
 
 ## Model limitations
 
-The model is not calibrated to Bengaluru or validated as a forecast. Its current economic scope uses one synthetic good and has no inventory COGS, corporate profit tax, sophisticated agent expectations, full foreign exchange accounting, durable persistence, or crash recovery. Geospatial integration, ML adaptation, multiple goods/markets and richer spatial behavior are planned directions beyond this synthetic core. The one-good economy and synthetic parameters demonstrate explicit mechanisms and invariants.
+The economy uses one synthetic good and a separate, provisional GIS pilot. It supports bounded deterministic preference adaptation and matched evaluation. Empirical Bengaluru calibration, trained ML, multiple goods, full FX accounting, durable persistence and crash recovery remain outside the demonstrated scope. [M5 validation](../docs/M5_EVALUATION.md) · [M4 acceptance](../docs/M4_ACCEPTANCE.md)

@@ -1,0 +1,25 @@
+# UrbanSim v1.2 Phase 2 implementation
+
+Phase 2 implements configuration and operations, economic entity inspection, diagnostics and export provenance. The M0–M7 roadmap, model, Ledger, scheduler, M4 data and archived M6 results retain their existing definitions.
+
+| Part | Files and integration |
+|---|---|
+| A | `dashboard_views.py` groups controls under Basic and Advanced, validates the draft through `EconomyConfig`, `DynamicPriceConfig` and `GovernmentConfig`, and shows effective values separately from accepted settings. The existing MainWindow → worker signals carry the typed configurations into `MinimalEconomySimulation`. Optional wage tax remains available. Dynamic pricing is default off. The timeline tooltip explains Cancel and Reset. |
+| B | `dashboard_views.py` uses `EntityRows` and `EntityTable` for people, households and firms. Table selection uses full UUIDs. `inspection.py` projects employment and wages, memberships, contribution/expense records, firm positions, and linked events/accounts from the latest safe close. `simulation_worker.py` handles immutable `DetailRequest` objects and returns bounded text. Run, month and selection identity guard against stale replies. Older months retain their metric rows and explicitly report unavailable relationship details. |
+| C | `inspection.py` derives a capped immutable `EventDiagnostic` list from `event_failures`, transaction outcomes and eligible retry IDs. `simulation_worker.py` reports the stage and reason for run failures. The Overview and integrity tab displays engine-authored reconciliation flags and monthly counts, with journal references where retained. Zero, unavailable and disabled are displayed separately. |
+| D | `exports.py` keeps schema version 1 and its established fields while adding run ID, status, timestamp and JSON provenance including version, configuration fingerprint, enabled modules and published-history validation. `main_window.py` captures export context before opening the dialog, then runs serialization and exclusive file creation in one background executor. Shutdown waits for an active export. |
+| Tests | `tests/test_v12_phase2.py` checks defaults, real constructor wiring, validation, draft/active separation, full UUID selection, historical and stale results, diagnostic states and provenance. `test_m74_simulation_dashboard.py` compares seeded snapshots independently of their distinct run IDs. `test_m75_exports.py` waits for background writes. |
+
+## Verification
+
+- Full offscreen suite: **220 passed, 2 skipped** in 115.00 seconds. The two native WebEngine checks were skipped by the offscreen backend. The focused Phase 2 and minimum-size check passed **5 tests**.
+- Native Windows Qt selection: **24 passed** in 94.01 seconds. The final native Phase 2, map and export selection passed **10 tests** in 15.00 seconds. Those selections overlap. Both native invocations printed Windows exception diagnostic `0x8001010d` during map startup and continued to exit successfully. The native assertions verified all four M4 layers, theme changes, map selection, and the schematic building extrusion toggle.
+- First-month baseline comparison used default settings and seed 2026. The desktop worker's metrics and ordered posted journals matched those of a directly constructed baseline engine exactly. Reset was separately checked with a seeded three-month lifecycle fixture.
+- `python Scripts/verify_project_data.py` confirmed original M4 inputs and all archived M6 results match the distribution manifest.
+- Native target probe used Windows Qt, **10,000 individuals, 500 firms, 20 positions per firm, 12 configured months**, seed 2026, government off and the map disabled for isolation. One Step completed and published a reconciled month in **156.211 s** after **1.923 s** initialization. The last rows of the 10,000-individual, 2,500-household and 500-firm views delivered detail in **33.7 ms, 33.1 ms and 57.8 ms**, respectively. The 50 ms GUI heartbeat fired 2,477 times with a maximum observed gap of **0.626 s** across the probe. The window closed through normal worker shutdown. This is one observed sample on the existing host, with other verification activity during part of the run. Only one month ran.
+
+## Limits and deferred scope
+
+- The worker serves relationship, account and event detail at the latest available close. Running and in-month paused states can delay access until a completed step or safe boundary. Cancelled runs retain published totals. Older closes have no retained relationship projection in the desktop.
+- Terminal worker failures include the last reported processing stage, which is unavailable for individual historical event failures without stage metadata. The desktop exposes existing engine retry eligibility for explanation. A generic desktop retry would require a separate proven lifecycle boundary.
+- Complete financial inspection, banking operations, extended fiscal/trade/shock configuration, adaptation and experiment execution belong to later batches. Geographic features remain source-backed, and production agent placement and full target-horizon acceptance remain unavailable.

@@ -137,7 +137,8 @@ def test_worker_steps_pauses_resumes_resets_and_repeats_seeded_month():
         observer.wait_for(lambda: observer.status == "ready")
         worker.step_requested.emit()
         observer.wait_for(lambda: len(observer.months) == 4)
-        assert observer.months[3] == first_month
+        assert observer.months[3].run_id != first_month.run_id
+        assert replace(observer.months[3], run_id=first_month.run_id) == first_month
     finally:
         thread.quit()
         thread.wait()

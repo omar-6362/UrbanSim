@@ -12,7 +12,9 @@ from PySide6.QtWidgets import QLabel, QStackedLayout, QVBoxLayout, QWidget
 from urbansim_app.data_paths import DATA_ROOT
 from urbansim_app.feature_bridge import GeoFeatureBridge
 from urbansim_app.map_data import MAP_DATA_DIR, ensure_display_data
+from urbansim_app.spatial_lookup import SpatialLookup
 
+WEBENGINE_IMPORT_ERROR: str | None = None
 try:
     from PySide6.QtWebEngineCore import (
         QWebEnginePage,
@@ -25,8 +27,9 @@ try:
     )
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWebChannel import QWebChannel
-except ImportError:  # Keep the M7.1 shell launchable without the optional map extra.
+except ImportError as error:  # Keep the shell launchable without the optional map extra.
     QWebEngineView = None
+    WEBENGINE_IMPORT_ERROR = f"{type(error).__name__}: {error}"
 
 
 LOGGER = logging.getLogger(__name__)
@@ -65,6 +68,8 @@ register_map_scheme()
 class _MapDataWorker(QThread):
     ready = Signal(object)
     failed = Signal(str)
+    lookup_requested = Signal(object)
+    lookup_ready = Signal(object, str)
 
     def run(self) -> None:
         try:
@@ -78,7 +83,12 @@ class _MapDataWorker(QThread):
             if self.isInterruptionRequested():
                 return
             repository = GeoFeatureRepository(spatial_data)
+            lookup = SpatialLookup(spatial_data)
+            self.lookup_requested.connect(lookup.inspect, Qt.ConnectionType.QueuedConnection)
+            lookup.result.connect(self.lookup_ready)
             self.ready.emit((manifest, repository))
+            if not self.isInterruptionRequested():
+                self.exec()
         except Exception as error:  # Surface data problems in the map instead of crashing the UI.
             LOGGER.exception("Could not prepare the local map layers")
             self.failed.emit(str(error))
@@ -164,6 +174,7 @@ class MapWorkspace(QWidget):
     selection_cleared = Signal()
     infrastructure_ready = Signal(object)
     infrastructure_failed = Signal(str)
+    lookup_ready = Signal(object, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -171,14 +182,19 @@ class MapWorkspace(QWidget):
         self._theme = "dark"
         self._shutting_down = False
         self._worker: _MapDataWorker | None = None
+        self.data_status = "Not checked"
+        self.page_status = "Not checked"
+        self.map_error = None
         self._build_loading_surface()
         if QWebEngineView is None:
-            self._show_error("Map support is not installed. Install the project extra with `pip install -e .[map]`.")
+            self.page_status = "Unavailable"
+            self._show_error("Qt map support is unavailable in this interpreter. See Help → Diagnostics.")
             return
         self._build_web_view()
         self._worker = _MapDataWorker(self)
         self._worker.ready.connect(self._on_data_ready)
         self._worker.failed.connect(self._show_error)
+        self._worker.lookup_ready.connect(self.lookup_ready)
         self._worker.start()
 
     @property
@@ -188,6 +204,10 @@ class MapWorkspace(QWidget):
     @property
     def request_interceptor(self):
         return getattr(self, "_request_interceptor", None)
+
+    def request_lookup(self, request):
+        if self._worker is not None and self.data_status == "Passed" and not self._shutting_down:
+            self._worker.lookup_requested.emit(request)
 
     def set_theme(self, theme: str) -> None:
         """Change map paint and controls without rebuilding its state."""
@@ -239,6 +259,7 @@ class MapWorkspace(QWidget):
         if self._shutting_down:
             return
         manifest, repository = prepared
+        self.data_status = "Passed"
         LOGGER.info(
             "M7.3 map repository ready: %s; cache build %.3fs",
             manifest.get("feature_counts"), manifest.get("build_seconds"),
@@ -260,11 +281,18 @@ class MapWorkspace(QWidget):
             self._show_error("MapLibre could not load the bundled offline map assets.")
             return
         self._stack.setCurrentWidget(self._web_view)
+        self.page_status = "Passed"
         self.set_theme(self._theme)
 
     def _show_error(self, message: str) -> None:
         if self._shutting_down:
             return
+        self.map_error = message
+        if self.page_status != "Unavailable":
+            if hasattr(self, "_bridge"):
+                self.page_status = "Failed"
+            else:
+                self.data_status = "Failed"
         if not hasattr(self, "_bridge"):
             self.infrastructure_failed.emit(message)
         self._loading_label.setText(f"OFFLINE MAP UNAVAILABLE\n\n{message}\n\nSee the data placement steps in the desktop guide.")
@@ -277,3 +305,4 @@ class MapWorkspace(QWidget):
         self._shutting_down = True
         if self._worker is not None:
             self._worker.requestInterruption()
+            self._worker.quit()

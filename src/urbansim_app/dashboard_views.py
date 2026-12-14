@@ -2,37 +2,48 @@
 
 from __future__ import annotations
 
-import csv
 import json
 from collections import defaultdict
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import UUID
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QAbstractTableModel, QDate, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDateEdit,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QGridLayout,
     QGroupBox,
     QLabel,
+    QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTableView,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from urbansim.economy.model import EconomyConfig, GovernmentConfig
+from urbansim.economy.model import DynamicPriceConfig, EconomyConfig, GovernmentConfig
 from urbansim_app.data_paths import DATA_ROOT
-from urbansim_app.exports import monthly_summary
+from urbansim_app.exports import json_text, monthly_summary
+from urbansim_app.inspection import DetailRequest
+from urbansim_app.finance_panel import FinancePanel
+from urbansim_app.experiment_controls import ExperimentControls
+from urbansim_app.experiment_worker import load_m6_results
+from urbansim_app.module_settings import RunModules, ScenarioFields
+from urbansim_app.spatial_lookup import SpatialRequest
 from urbansim_app.simulation_worker import MonthlySnapshot
 
 
@@ -112,13 +123,13 @@ def _table(headers: tuple[str, ...], parent: QWidget | None = None) -> QTableWid
     result.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
     result.setAlternatingRowColors(True)
     result.verticalHeader().setVisible(False)
-    result.verticalHeader().setDefaultSectionSize(result.fontMetrics().height() + 10)
+    result.verticalHeader().setDefaultSectionSize(result.fontMetrics().height() + 13)
     result.horizontalHeader().setStretchLastSection(True)
     result.resizeColumnsToContents()
     return result
 
 
-def _show_table_rows(table: QTableWidget, rows: int) -> None:
+def _show_table_rows(table: QTableView, rows: int) -> None:
     table.setMinimumHeight(
         table.horizontalHeader().sizeHint().height()
         + rows * table.verticalHeader().defaultSectionSize()
@@ -142,10 +153,96 @@ def _fill_table(table: QTableWidget, rows: list[tuple[object, ...]]) -> None:
         table.setUpdatesEnabled(True)
 
 
+class EntityRows(QAbstractTableModel):
+    def __init__(self, headers: tuple[str, ...], fields: tuple[str, ...], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.headers = headers
+        self.fields = fields
+        self.rows = ()
+        self.status = {}
+        self._filter = ""
+        self._filtered = None
+
+    def rowCount(self, parent=None) -> int:
+        if parent is not None and parent.isValid():
+            return 0
+        return len(self.rows if self._filtered is None else self._filtered)
+
+    def columnCount(self, parent=None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(self.headers)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+            return self.headers[section]
+        return None
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        row = (self.rows if self._filtered is None else self._filtered)[index.row()]
+        identifier = getattr(row, self.fields[0])
+        if role == Qt.ItemDataRole.UserRole:
+            return identifier
+        if role == Qt.ItemDataRole.UserRole + 1:
+            return row
+        if role == Qt.ItemDataRole.DisplayRole:
+            if index.column() == 0:
+                return str(identifier)[:8]
+            field = self.fields[index.column()]
+            if field == "employment_status":
+                return self.status.get(str(identifier), "unavailable")
+            value = getattr(row, field)
+            return _money(value) if field.endswith("_paise") else str(value)
+        return None
+
+    def _apply_filter(self) -> None:
+        if not self._filter:
+            self._filtered = None
+            return
+        uuid_field = self.fields[0]
+        self._filtered = tuple(
+            row for row in self.rows
+            if self._filter in str(getattr(row, uuid_field))
+            or self._filter == self.status.get(str(getattr(row, uuid_field)), "").casefold()
+        )
+
+    def set_filter(self, query: str) -> None:
+        query = query.strip().casefold()
+        if query != self._filter:
+            self.beginResetModel()
+            self._filter = query
+            self._apply_filter()
+            self.endResetModel()
+
+    def set_rows(self, rows, status=()) -> None:
+        self.beginResetModel()
+        self.rows = rows
+        self.status = dict(status)
+        self._apply_filter()
+        self.endResetModel()
+
+
+class EntityTable(QTableView):
+    def __init__(self, headers: tuple[str, ...], fields: tuple[str, ...]) -> None:
+        super().__init__()
+        self.setModel(EntityRows(headers, fields, self))
+        self.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        self.setAlternatingRowColors(True)
+        self.verticalHeader().setVisible(False)
+        self.horizontalHeader().setStretchLastSection(True)
+        for column in range(len(headers)):
+            self.setColumnWidth(column, max(100, self.fontMetrics().horizontalAdvance(headers[column]) + 24))
+
+    def rowCount(self) -> int:
+        return self.model().rowCount()
+
+
 class ConfigurationPanel(QWidget):
     """Validated controls mapped only to fields supported by the engine."""
 
     initialize_requested = Signal(object, object)
+    run_requested = Signal(object, object, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -167,6 +264,7 @@ class ConfigurationPanel(QWidget):
         description.setWordWrap(True)
         layout.addWidget(description)
 
+        basic = self._section(layout, "Basic", expanded=True)
         population_group = QGroupBox("Scale and time")
         form = _form(population_group)
         self.population = self._integer(defaults.population, 1, 10_000)
@@ -179,7 +277,7 @@ class ConfigurationPanel(QWidget):
         _form_row(form, "Positions per firm", self.positions)
         _form_row(form, "Simulation duration (months)", self.months)
         _form_row(form, "Random seed", self.seed)
-        layout.addWidget(population_group)
+        basic.addWidget(population_group)
 
         economic_group = QGroupBox("Economic parameters")
         economic_form = _form(economic_group)
@@ -191,7 +289,7 @@ class ConfigurationPanel(QWidget):
         _form_row(economic_form, "Product price (INR/unit)", self.product_price)
         _form_row(economic_form, "Opening cash per individual (INR)", self.individual_cash)
         _form_row(economic_form, "Opening cash per firm (INR)", self.firm_cash)
-        layout.addWidget(economic_group)
+        basic.addWidget(economic_group)
 
         government_group = QGroupBox("Government accounts")
         government_form = _form(government_group)
@@ -205,7 +303,63 @@ class ConfigurationPanel(QWidget):
         self.government_enabled.toggled.connect(self.tax_rate.setEnabled)
         government_form.addRow(self.government_enabled)
         _form_row(government_form, "Wage tax rate", self.tax_rate)
-        layout.addWidget(government_group)
+        basic.addWidget(government_group)
+
+        advanced = self._section(layout, "Advanced", expanded=False)
+        advanced_form = _form()
+        advanced.addLayout(advanced_form)
+        self.start_month = QDateEdit(QDate(defaults.start_month.year, defaults.start_month.month, 1))
+        self.start_month.setDisplayFormat("yyyy-MM")
+        _form_row(advanced_form, "Start month (UTC)", self.start_month)
+        self.advanced_inputs = {}
+        for name, label, minimum in (
+            ("household_size", "Household size (people)", 1),
+            ("hours_per_month", "Working hours per month", 1),
+            ("labour_hours_per_unit", "Production recipe (hours/unit)", 1),
+            ("production_capacity_per_firm", "Firm capacity (units/month)", 0),
+            ("monthly_household_contribution_paise", "Household contribution (INR/month)", 0),
+            ("minimum_wage_paise", "Minimum reservation wage (INR/month)", 0),
+            ("maximum_wage_paise", "Maximum reservation wage (INR/month)", 0),
+            ("skill_preference_weight", "Labour matching skill weight", 0),
+            ("productivity_score_weight", "Labour matching productivity weight", 0),
+            ("preference_units_min", "Minimum preferred demand (units/month)", 0),
+            ("preference_units_max", "Maximum preferred demand (units/month)", 0),
+        ):
+            value = getattr(defaults, name)
+            widget = self._money_input(value, minimum=0) if name.endswith("_paise") else self._integer(value, minimum, 1_000_000)
+            self.advanced_inputs[name] = widget
+            _form_row(advanced_form, label, widget)
+        self.skill_categories = QLineEdit(", ".join(defaults.skill_categories))
+        self.productivity_levels = QLineEdit(", ".join(map(str, defaults.productivity_levels_permille)))
+        _form_row(advanced_form, "Synthetic skill categories (comma separated)", self.skill_categories)
+        _form_row(advanced_form, "Synthetic productivity levels (per mille, comma separated)", self.productivity_levels)
+        self.skill_categories.textChanged.connect(self._validate_draft)
+        self.productivity_levels.textChanged.connect(self._validate_draft)
+        self.dynamic_pricing = QCheckBox("Enable dynamic pricing")
+        advanced_form.addRow(self.dynamic_pricing)
+        self.price_adjustment = self._integer(0, 0, 1_000_000)
+        self.price_epsilon = self._integer(1, 1, 1_000_000)
+        self.price_floor = self._money_input(1)
+        self.price_ceiling = self._money_input(defaults.product_price_paise)
+        self.price_rounding = QComboBox()
+        self.price_rounding.addItems(("half_even", "half_up"))
+        for label, widget in (
+            ("Price adjustment (basis points)", self.price_adjustment),
+            ("Supply epsilon (units)", self.price_epsilon),
+            ("Price floor (INR/unit)", self.price_floor),
+            ("Price ceiling (INR/unit)", self.price_ceiling),
+            ("Rounding to whole paise", self.price_rounding),
+        ):
+            _form_row(advanced_form, label, widget)
+            widget.setEnabled(False)
+            self.dynamic_pricing.toggled.connect(widget.setEnabled)
+
+        self.scenarios = ScenarioFields()
+        advanced.addWidget(self.scenarios)
+        for form in (self.scenarios.bank, self.scenarios.trade, self.scenarios.fiscal):
+            form.watch(self._validate_draft)
+        self.scenarios.adaptation.toggled.connect(self._validate_draft)
+        self.scenarios.shocks.textChanged.connect(self._validate_draft)
 
         self.configuration_summary = QLabel(self._summary(defaults, None))
         self.configuration_summary.setObjectName("ConfigurationSummary")
@@ -215,11 +369,47 @@ class ConfigurationPanel(QWidget):
         self.active_configuration.setObjectName("ActiveConfiguration")
         self.active_configuration.setWordWrap(True)
         layout.addWidget(self.active_configuration)
+        settings = self._section(layout, "Effective settings", expanded=False)
+        self.draft_values = QLabel()
+        self.accepted_values = QLabel("No accepted configuration.")
+        for title, label in (("Validated draft", self.draft_values), ("Last accepted run", self.accepted_values)):
+            settings.addWidget(QLabel(title))
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setWordWrap(True)
+            settings.addWidget(label)
         self.initialize_button = QPushButton("Initialize simulation")
         self.initialize_button.setObjectName("PrimaryButton")
         self.initialize_button.clicked.connect(self._initialize)
         layout.addWidget(self.initialize_button)
         layout.addStretch(1)
+        for widget in self.findChildren(QSpinBox) + self.findChildren(QDoubleSpinBox):
+            widget.valueChanged.connect(self._validate_draft)
+        self.government_enabled.toggled.connect(self._validate_draft)
+        self.dynamic_pricing.toggled.connect(self._validate_draft)
+        self.price_rounding.currentIndexChanged.connect(self._validate_draft)
+        self.start_month.dateChanged.connect(self._validate_draft)
+        self._validate_draft()
+
+    @staticmethod
+    def _section(layout: QVBoxLayout, title: str, *, expanded: bool) -> QVBoxLayout:
+        toggle = QToolButton()
+        toggle.setText(title)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setCheckable(True)
+        toggle.setChecked(expanded)
+        panel = QWidget()
+        section = QVBoxLayout(panel)
+        layout.addWidget(toggle)
+        layout.addWidget(panel)
+
+        def set_expanded(opened: bool) -> None:
+            toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
+            panel.setVisible(opened)
+
+        toggle.toggled.connect(set_expanded)
+        set_expanded(expanded)
+        return section
 
     @staticmethod
     def _integer(value: int, minimum: int, maximum: int) -> QSpinBox:
@@ -230,9 +420,9 @@ class ConfigurationPanel(QWidget):
         return widget
 
     @staticmethod
-    def _money_input(paise: int) -> QDoubleSpinBox:
+    def _money_input(paise: int, *, minimum: float = 0.01) -> QDoubleSpinBox:
         widget = DecimalInput()
-        widget.setRange(0.01, 100_000_000)
+        widget.setRange(minimum, 100_000_000)
         widget.setDecimals(2)
         widget.setSingleStep(100)
         widget.setGroupSeparatorShown(True)
@@ -245,6 +435,21 @@ class ConfigurationPanel(QWidget):
 
     def configuration(self) -> tuple[EconomyConfig, GovernmentConfig | None]:
         defaults = EconomyConfig()
+        date = self.start_month.date()
+        start_month = datetime(date.year(), date.month(), 1, tzinfo=UTC)
+        advanced = {name: self._to_paise(widget) if name.endswith("_paise") else widget.value()
+                    for name, widget in self.advanced_inputs.items()}
+        try:
+            productivity_levels = tuple(int(item) for item in self.productivity_levels.text().split(","))
+        except ValueError as error:
+            raise ValueError("Enter comma-separated positive integer productivity levels in per mille.") from error
+        pricing = None
+        if self.dynamic_pricing.isChecked():
+            pricing = DynamicPriceConfig(
+                self.price_adjustment.value(), self.price_epsilon.value(),
+                self._to_paise(self.price_floor), self._to_paise(self.price_ceiling),
+                start_month, self.price_rounding.currentText(),
+            )
         config = replace(
             defaults,
             population=self.population.value(),
@@ -256,12 +461,15 @@ class ConfigurationPanel(QWidget):
             product_price_paise=self._to_paise(self.product_price),
             initial_individual_cash_paise=self._to_paise(self.individual_cash),
             initial_firm_cash_paise=self._to_paise(self.firm_cash),
+            dynamic_price_config=pricing,
+            start_month=start_month,
+            skill_categories=tuple(item.strip() for item in self.skill_categories.text().split(",")),
+            productivity_levels_permille=productivity_levels,
+            adaptive_behavior_enabled=self.scenarios.adaptation.isChecked(),
+            **advanced,
         )
-        government = None
-        if self.government_enabled.isChecked():
-            rate_basis_points = int(Decimal(str(self.tax_rate.value())) * 100)
-            government = GovernmentConfig(wage_tax_rate_basis_points=rate_basis_points)
-        return config, government
+        rate_basis_points = int(Decimal(str(self.tax_rate.value())) * 100)
+        return config, self.scenarios.government(self.government_enabled.isChecked(), rate_basis_points)
 
     @staticmethod
     def _summary(config: EconomyConfig, government: GovernmentConfig | None) -> str:
@@ -274,20 +482,37 @@ class ConfigurationPanel(QWidget):
         )
 
     def _initialize(self) -> None:
+        configuration = self._validate_draft()
+        if configuration is not None:
+            self.initialize_requested.emit(*configuration[:2])
+            self.run_requested.emit(*configuration)
+
+    @staticmethod
+    def _effective_text(config: EconomyConfig, government: GovernmentConfig | None, modules: RunModules) -> str:
+        return json_text({"economy": asdict(config), "government": asdict(government) if government else None,
+                          **asdict(modules)})
+
+    def _validate_draft(self) -> tuple[EconomyConfig, GovernmentConfig | None, RunModules] | None:
         try:
             config, government = self.configuration()
+            modules = self.scenarios.modules(config)
         except (TypeError, ValueError) as error:
-            self.configuration_summary.setText(f"Configuration error: {error}")
-            return
+            message = f"Configuration error: {error}"
+            self.configuration_summary.setText(message)
+            self.draft_values.setText(message)
+            return None
         self.configuration_summary.setText(self._summary(config, government))
-        self.initialize_requested.emit(config, government)
+        self.draft_values.setText(self._effective_text(config, government, modules))
+        return config, government, modules
 
     def set_active_configuration(
         self,
         config: EconomyConfig,
         government: GovernmentConfig | None,
+        modules: RunModules = RunModules(),
     ) -> None:
         self.active_configuration.setText(f"Active in-memory run — {self._summary(config, government)}")
+        self.accepted_values.setText(self._effective_text(config, government, modules))
 
     def clear_active_configuration(self) -> None:
         self.active_configuration.setText("No simulation is initialized.")
@@ -313,6 +538,8 @@ class MetricCard(QFrame):
 
 
 class InfrastructurePanel(QWidget):
+    spatial_requested = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
         self._layout = _scrollable_layout(self)
@@ -320,12 +547,75 @@ class InfrastructurePanel(QWidget):
         self.notice = QLabel("Preparing the local M4 infrastructure records…")
         self.notice.setWordWrap(True)
         self._layout.addWidget(self.notice)
+        self._query = None
+        self._query_serial = 0
+        self.spatial_controls = QGroupBox("Study-area queries")
+        form = _form(self.spatial_controls)
+        self.ward_id = QComboBox()
+        self.footprint_offset = QSpinBox()
+        self.footprint_offset.setRange(0, 100_000)
+        self.footprint_offset.setSingleStep(20)
+        self.longitude = DecimalInput()
+        self.latitude = DecimalInput()
+        for widget, maximum in ((self.longitude, 180), (self.latitude, 90)):
+            widget.setDecimals(7)
+            widget.setRange(-maximum, maximum)
+        self.radius = QSpinBox()
+        self.radius.setRange(1, 1000)
+        self.radius.setValue(250)
+        for label, widget in (
+            ("Pilot ward", self.ward_id), ("Footprint offset", self.footprint_offset),
+            ("Longitude (WGS84 degrees)", self.longitude), ("Latitude (WGS84 degrees)", self.latitude),
+            ("Search radius (metres)", self.radius),
+        ):
+            _form_row(form, label, widget)
+        footprints = QPushButton("List assigned footprints")
+        nodes = QPushButton("Find nearby road nodes")
+        footprints.clicked.connect(lambda: self._request_spatial("footprints"))
+        nodes.clicked.connect(lambda: self._request_spatial("nodes"))
+        form.addRow(footprints)
+        form.addRow(nodes)
+        self.spatial_result = QLabel("Enter a WGS84 point, or select a mapped feature to use its display anchor.")
+        self.spatial_result.setWordWrap(True)
+        self.spatial_result.setTextFormat(Qt.TextFormat.PlainText)
+        self.spatial_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow(self.spatial_result)
+        self._layout.addWidget(self.spatial_controls)
+        self.spatial_controls.setEnabled(False)
+
+    def set_feature_anchor(self, feature: dict) -> None:
+        if "longitude" in feature and "latitude" in feature:
+            self.longitude.setValue(feature["longitude"])
+            self.latitude.setValue(feature["latitude"])
+        if feature.get("layer") == "wards":
+            index = self.ward_id.findData(int(feature["feature_id"].split(":")[-1]))
+            if index >= 0:
+                self.ward_id.setCurrentIndex(index)
+        self._query = None
+        self.spatial_result.setText("Using the selected source feature's representative map point.")
+
+    def _request_spatial(self, kind: str) -> None:
+        self._query_serial += 1
+        self._query = SpatialRequest(
+            self._query_serial, kind, self.ward_id.currentData(),
+            self.longitude.value(), self.latitude.value(), self.radius.value(), self.footprint_offset.value(),
+        )
+        self.spatial_result.setText("Querying prepared M4 records…")
+        self.spatial_requested.emit(self._query)
+
+    def show_spatial_result(self, request: SpatialRequest, report: str) -> None:
+        if request == self._query:
+            self.spatial_result.setText(report)
 
     def show_error(self, message: str) -> None:
         self.notice.setText(f"M4 infrastructure unavailable. {message}")
 
     def show_coverage(self, coverage: tuple) -> None:
         counts, wards = coverage
+        for name, _ in wards:
+            ward = int(name.split()[1])
+            self.ward_id.addItem(name, ward)
+        self.spatial_controls.setEnabled(bool(wards))
         self.notice.setText(
             "M4 boundaries are provisional. Population, occupancy and agent density are unavailable. "
             "Select a ward on the Overview map to inspect its source attributes."
@@ -382,14 +672,14 @@ class HistoryChart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect().adjusted(12, 9, -12, -9)
-        painter.setPen(QColor("#8FA4BD"))
+        text_color = self.palette().color(QPalette.ColorRole.WindowText)
+        painter.setPen(text_color)
         painter.drawText(rect.left(), rect.top() + 13, self.title)
         all_values = [value for _, values, _ in self.series for value in values if value is not None]
         if not self.x_labels or not all_values:
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.empty_text)
             return
 
-        plot = rect.adjusted(46, 29, -12, -27)
         low = min(0.0, min(all_values))
         high = max(1.0, max(all_values))
         if high == low:
@@ -397,20 +687,25 @@ class HistoryChart(QWidget):
         padding = (high - low) * 0.08
         low -= padding
         high += padding
+        metrics = painter.fontMetrics()
+        axis_width = max(metrics.horizontalAdvance(f"{value:,.0f}") for value in (low, high))
+        date_width = max(metrics.horizontalAdvance(label) for label in self.x_labels)
+        plot = rect.adjusted(max(axis_width + 10, date_width // 2), 31, -date_width // 2, -32)
         grid_pen = QPen(QColor(88, 112, 143, 70), 1, Qt.PenStyle.DashLine)
         painter.setPen(grid_pen)
         for index in range(5):
             y = plot.top() + index * plot.height() / 4
             painter.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
             label = high - index * (high - low) / 4
-            painter.setPen(QColor("#8FA4BD"))
+            painter.setPen(text_color)
             painter.drawText(int(rect.left()), int(y + 4), f"{label:,.0f}")
             painter.setPen(grid_pen)
         x_count = max(1, len(self.x_labels) - 1)
         for label_index in sorted({0, len(self.x_labels) // 2, len(self.x_labels) - 1}):
             x = plot.left() + label_index * plot.width() / x_count
-            painter.setPen(QColor("#8FA4BD"))
-            painter.drawText(int(x - 28), int(plot.bottom() + 18), self.x_labels[label_index])
+            painter.setPen(text_color)
+            label = self.x_labels[label_index]
+            painter.drawText(int(x - metrics.horizontalAdvance(label) / 2), int(plot.bottom() + 18), label)
         for series_index, (label, values, color) in enumerate(self.series):
             if not values:
                 continue
@@ -429,12 +724,14 @@ class HistoryChart(QWidget):
                 painter.drawEllipse(point[0] - 2, point[1] - 2, 4, 4)
                 previous = point
             legend_x = plot.left() + series_index * 150
-            painter.setPen(color)
+            painter.setPen(text_color)
             painter.drawText(int(legend_x), int(rect.bottom()), label)
 
 
 class EconomicDashboard(QWidget):
     """Historical view over immutable MonthlyMetrics projections."""
+
+    detail_requested = Signal(object)
 
     _TREND_LABELS = (
         "Production (units)",
@@ -462,6 +759,10 @@ class EconomicDashboard(QWidget):
         context = QLabel("Synthetic model results. Values refer to the selected month unless labelled cumulative.")
         context.setWordWrap(True)
         layout.addWidget(context)
+        price_note = QLabel("Nominal price is INR per unit. The real-price index is relative to the initial model price (100%).")
+        price_note.setWordWrap(True)
+        price_note.setObjectName("MutedText")
+        layout.addWidget(price_note)
         selectors = _form()
         self.month_selector = QComboBox()
         _fit_selector(self.month_selector)
@@ -491,15 +792,43 @@ class EconomicDashboard(QWidget):
         self.results_notice.setWordWrap(True)
         layout.addWidget(self.results_notice)
         self._run_status = "uninitialized"
+        self._trend_cache: dict[int, list[float | None]] = {}
         self._rendered_snapshot = None
+        self._detail_request = None
+        self._selection_number = 0
         self.tabs = QTabWidget()
         self.overview_table = _table(("Indicator", "Value", "Definition / unit"))
-        self.people_table = _table(("Individual", "Employment status", "Income · INR flow", "Consumption · INR flow", "Net saving · INR flow", "Closing cash · INR stock"))
-        self.household_table = _table(("Household", "Members", "Contributions · INR flow", "Shared expenses · INR flow", "Closing cash · INR stock"))
-        self.firm_table = _table(("Firm", "Production · units", "Sales · units", "Inventory · units stock", "Revenue · INR flow", "Wages · INR flow", "Profit metric · INR"))
-        self.market_table = _table(("Product", "Affordable demand · units", "Fulfilled · units", "Unmet · units", "Nominal price · INR/unit", "Real price · % of reference"))
+        self.people_table = EntityTable(
+            ("Individual", "Employment status", "Income · INR flow", "Consumption · INR flow", "Net saving · INR flow", "Closing cash · INR stock"),
+            ("individual_id", "employment_status", "income_paise", "consumption_paise", "net_saving_paise", "closing_cash_paise"),
+        )
+        self.household_table = EntityTable(
+            ("Household", "Members", "Contributions · INR flow", "Shared expenses · INR flow", "Closing cash · INR stock"),
+            ("household_id", "active_members", "contributions_paise", "shared_expenses_paise", "closing_cash_paise"),
+        )
+        self.firm_table = EntityTable(
+            ("Firm", "Production · units", "Sales · units", "Inventory · units stock", "Revenue · INR flow", "Wages · INR flow", "Profit metric · INR"),
+            ("firm_id", "production_units", "sales_units", "closing_inventory_units", "revenue_paise", "wage_cost_paise", "profit_paise"),
+        )
+        self._entity_selection = None
+        self.entity_filter = QLineEdit()
+        self.entity_filter.setPlaceholderText("Filter UUID or employment status")
+        self.entity_filter.setClearButtonEnabled(True)
+        self.entity_filter.textChanged.connect(self._filter_entities)
+        layout.addWidget(self.entity_filter)
+        self.market_table = _table(("Product", "Affordable demand · units", "Fulfilled · units", "Unmet · units",
+                                    "Nominal price · INR/unit", "Real price · % of reference", "Desired · units",
+                                    "Supply observed for next price · units"))
         self.government_table = _table(("Indicator", "Value", "Definition / unit"))
-        self.tabs.addTab(self.overview_table, "Overview and integrity")
+        overview = QWidget()
+        overview_layout = QVBoxLayout(overview)
+        overview_layout.addWidget(self.overview_table)
+        self.diagnostics = self._readout()
+        self.failure_readout = self._readout()
+        overview_layout.addWidget(self.diagnostics)
+        overview_layout.addWidget(self.failure_readout)
+        self.failure_readout.hide()
+        self.tabs.addTab(overview, "Overview and integrity")
         people_page = QWidget()
         people_layout = QVBoxLayout(people_page)
         people_layout.setSpacing(10)
@@ -519,11 +848,108 @@ class EconomicDashboard(QWidget):
         self.firm_summary.setWordWrap(True)
         firms_layout.addWidget(self.firm_summary)
         firms_layout.addWidget(self.firm_table)
+        self.person_detail = self._readout()
+        self.household_detail = self._readout()
+        self.firm_detail = self._readout()
+        people_layout.insertWidget(people_layout.indexOf(self.people_table) + 1, self.person_detail)
+        people_layout.addWidget(self.household_detail)
+        firms_layout.addWidget(self.firm_detail)
+        self._details = {
+            "individual": self.person_detail, "household": self.household_detail,
+            "firm": self.firm_detail,
+        }
+        for kind, table in (("individual", self.people_table), ("household", self.household_table),
+                            ("firm", self.firm_table)):
+            table.selectionModel().currentRowChanged.connect(
+                lambda current, previous, kind=kind: self._inspect(kind, current)
+            )
+            table.activated.connect(lambda current, kind=kind: self._inspect(kind, current))
         self.tabs.addTab(firms_page, "Firms")
         self.tabs.addTab(self.market_table, "Market")
-        self.tabs.addTab(self.government_table, "Government and finance")
+        finance_page = QWidget()
+        finance_layout = QVBoxLayout(finance_page)
+        finance_layout.addWidget(self.government_table)
+        self.finance_panel = FinancePanel()
+        finance_layout.addWidget(self.finance_panel)
+        self.tabs.addTab(finance_page, "Government and finance")
+        self.scenario_results = self._readout()
+        layout.addWidget(self.scenario_results)
+        self.shock_detail = QWidget()
+        shock_form = _form(self.shock_detail)
+        self.shock_number = IntegerInput()
+        self.shock_number.setMinimum(1)
+        self.shock_offset = IntegerInput()
+        self.shock_offset.setSingleStep(10)
+        self.shock_targets = QPlainTextEdit()
+        self.shock_targets.setReadOnly(True)
+        self.shock_targets.setMaximumHeight(100)
+        _form_row(shock_form, "Shock application (selected month)", self.shock_number)
+        _form_row(shock_form, "Affected entity offset", self.shock_offset)
+        shock_form.addRow(self.shock_targets)
+        layout.addWidget(self.shock_detail)
+        self.shock_detail.hide()
+        self.shock_number.valueChanged.connect(self._select_shock)
+        self.shock_offset.valueChanged.connect(self._show_shock)
         layout.addWidget(self.tabs, 1)
         self._render_selected()
+
+    @staticmethod
+    def _readout() -> QLabel:
+        label = QLabel()
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setWordWrap(True)
+        return label
+
+    def _inspect(self, kind, index) -> None:
+        snapshot = self._selected()
+        entity_id = index.data(Qt.ItemDataRole.UserRole)
+        if snapshot is None or not isinstance(entity_id, UUID):
+            return
+        self._selection_number += 1
+        self._entity_selection = (kind, snapshot, index.data(Qt.ItemDataRole.UserRole + 1))
+        if self._detail_request is not None and self._detail_request.kind != kind:
+            previous = self._detail_request
+            self._details[previous.kind].setText(f"Full UUID: {previous.entity_id}. Activate the row to inspect again.")
+        if not snapshot.run_id:
+            self._detail_request = None
+            self._details[kind].setText(f"Full UUID: {entity_id}\nWorker detail is unavailable for this month. "
+                                        "Use the table for monthly totals. Relationship and event detail is unavailable.")
+            return
+        request = DetailRequest(snapshot.run_id, snapshot.month, kind, entity_id, self._selection_number)
+        self._detail_request = request
+        self._details[kind].setText(f"Full UUID: {entity_id}\nWaiting for worker detail.")
+        self.detail_requested.emit(request)
+
+    def show_entity_detail(self, request: DetailRequest, text: str) -> None:
+        if request == self._detail_request:
+            self._details[request.kind].setText(f"Full UUID: {request.entity_id}\n{text}")
+
+    def _filter_entities(self, query: str) -> None:
+        self._entity_selection = None
+        self._detail_request = None
+        for label in self._details.values():
+            label.setText("Select a matching row to inspect its identity and available detail.")
+        for table in (self.people_table, self.household_table, self.firm_table):
+            table.model().set_filter(query)
+
+    def inspection_report(self):
+        if self.tabs.currentIndex() == 4:
+            return self.finance_panel.inspection_report()
+        selection = self._entity_selection
+        if selection is None or self.tabs.currentIndex() not in (1, 2):
+            return None
+        kind, snapshot, record = selection
+        if (self.tabs.currentIndex() == 2) != (kind == "firm"):
+            return None
+        return {"inspection_scope": "published_entity_month", "run_id": snapshot.run_id,
+                "configuration_fingerprint": snapshot.configuration_fingerprint,
+                "month": snapshot.month, "entity_kind": kind, "metrics": asdict(record),
+                "detail": self._details[kind].text(), "money_unit": "integer paise in metrics"}
+
+    def set_failure_details(self, details: str) -> None:
+        self.failure_readout.setText(details)
+        self.failure_readout.setVisible(bool(details))
 
     def _arrange_cards(self, columns: int) -> None:
         if columns == self._card_columns:
@@ -539,18 +965,28 @@ class EconomicDashboard(QWidget):
         self._arrange_cards(4 if event.size().width() >= 720 else 2)
 
     def set_history(self, history: list[MonthlySnapshot], follow_latest: bool = True) -> None:
-        self._history = list(history)
+        append = len(history) == len(self._history) + 1 and (
+            not self._history or self._history[-1] is history[-2]
+        )
         selected = self.month_selector.currentIndex()
         self.month_selector.blockSignals(True)
-        self.month_selector.clear()
-        for index, snapshot in enumerate(self._history):
-            self.month_selector.addItem(f"Month {index + 1} · {_date_label(snapshot.month)}", index)
+        if append:
+            index = len(self._history)
+            self._history.append(history[-1])
+            self.month_selector.addItem(f"Month {index + 1} · {_date_label(history[-1].month)}", index)
+        else:
+            self._history = list(history)
+            self._trend_cache.clear()
+            self.month_selector.clear()
+            for index, snapshot in enumerate(self._history):
+                self.month_selector.addItem(f"Month {index + 1} · {_date_label(snapshot.month)}", index)
         if self._history:
             self.month_selector.setCurrentIndex(len(self._history) - 1 if follow_latest else min(selected, len(self._history) - 1))
         self.month_selector.blockSignals(False)
         self._render_selected()
 
     def clear_history(self) -> None:
+        self.set_failure_details("")
         self.set_history([])
 
     def _selected(self) -> MonthlySnapshot | None:
@@ -588,6 +1024,22 @@ class EconomicDashboard(QWidget):
             self._update_chart()
             return
         self._rendered_snapshot = snapshot
+        self._entity_selection = None
+        self.finance_panel.set_month(snapshot.month if snapshot is not None else None,
+                                     historical=snapshot is not None and snapshot is not self._history[-1])
+        self.scenario_results.clear()
+        shocks = snapshot.shock_applications if snapshot is not None else ()
+        self.shock_detail.setVisible(bool(shocks))
+        if shocks:
+            with QSignalBlocker(self.shock_number):
+                self.shock_number.setMaximum(len(shocks))
+                self.shock_number.setValue(1)
+            self._select_shock()
+        else:
+            self.shock_targets.clear()
+        self._detail_request = None
+        for kind, label in self._details.items():
+            label.setText(f"Select a {kind} row to inspect its full identity and available detail.")
         if snapshot is None:
             self.people_summary.setText("Run a month to inspect individual and household records.")
             self.firm_summary.setText("Firm results appear after the first month closes.")
@@ -595,9 +1047,9 @@ class EconomicDashboard(QWidget):
                 card.value.setText("—")
                 card.caption.setText("No simulation month loaded")
             self.overview_table.setRowCount(0)
-            self.people_table.setRowCount(0)
-            self.household_table.setRowCount(0)
-            self.firm_table.setRowCount(0)
+            for table in (self.people_table, self.household_table, self.firm_table):
+                table.model().set_rows([])
+            self.diagnostics.setText("Month-close diagnostics are unavailable until a month closes.")
             self.market_table.setRowCount(0)
             self.government_table.setRowCount(0)
             self._update_chart()
@@ -645,26 +1097,35 @@ class EconomicDashboard(QWidget):
             ("Inventory reconciliation", "PASS" if snapshot.inventory_reconciled else "FAIL", "Physical inventory check for this month"),
             ("Failed / rejected events", f"{snapshot.failed_events} / {snapshot.rejected_events}", "Monthly event outcomes"),
         ])
-        status_by_person = dict(snapshot.individual_employment_status)
-        _fill_table(self.people_table, [
-            (str(row.individual_id)[:8], status_by_person.get(str(row.individual_id), "unavailable"),
-             _money(row.income_paise), _money(row.consumption_paise), _money(row.net_saving_paise), _money(row.closing_cash_paise))
-            for row in snapshot.individuals
-        ])
-        _fill_table(self.household_table, [
-            (str(row.household_id)[:8], row.active_members, _money(row.contributions_paise), _money(row.shared_expenses_paise), _money(row.closing_cash_paise))
-            for row in snapshot.households
-        ])
-        _fill_table(self.firm_table, [
-            (str(row.firm_id)[:8], row.production_units, row.sales_units, row.closing_inventory_units,
-             _money(row.revenue_paise), _money(row.wage_cost_paise), _money(row.profit_paise))
-            for row in snapshot.firms
-        ])
+        self.people_table.model().set_rows(snapshot.individuals, snapshot.individual_employment_status)
+        self.household_table.model().set_rows(snapshot.households)
+        self.firm_table.model().set_rows(snapshot.firms)
+        diagnostics = snapshot.event_diagnostics
+        if diagnostics is None:
+            self.diagnostics.setText("Event details were not captured for this snapshot.")
+        elif not diagnostics:
+            self.diagnostics.setText(
+                "No failed or rejected events." if not (snapshot.failed_events or snapshot.rejected_events)
+                else "Event counts are available above. No detailed records were captured."
+            )
+        else:
+            lines = ["Event details (up to 25 records). Individual event stages are unavailable in these records.",
+                     "Engine retry eligibility describes the captured close. Reset is the desktop recovery path."]
+            for item in diagnostics:
+                lines.append(f"{item.event_type} {item.event_id}: {item.status}, {item.reason}. "
+                             f"Journal: {item.transaction_id or 'unavailable'}. "
+                             f"Engine retry eligible: {'yes' if item.retry_eligible else 'no'}.")
+            self.diagnostics.setText("\n".join(lines))
+        desired = dict(snapshot.desired_demand)
+        supply = {item.product_id: item.supply_units for item in snapshot.price_observations}
         _fill_table(self.market_table, [
             (str(row.product_id)[:8], row.aggregate_demand_units, row.fulfilled_units, row.unmet_demand_units,
-             _money(row.nominal_price_paise), f"{row.real_price_basis_points / 100:.2f}%")
+             _money(row.nominal_price_paise), f"{row.real_price_basis_points / 100:.2f}%",
+             desired.get(row.product_id, "—"), supply.get(row.product_id, "—"))
             for row in snapshot.markets
         ])
+        for index, market in enumerate(snapshot.markets):
+            self.market_table.item(index, 0).setToolTip(str(market.product_id))
         actual = snapshot.government_actual
         if actual is None:
             government_rows = [("Government module", "Not enabled", "No government or tax configuration was applied")]
@@ -686,7 +1147,40 @@ class EconomicDashboard(QWidget):
                 ("External imports / exports", f"{trade.imports_quantity_units:,} / {trade.exports_quantity_units:,}", "Physical units this month"),
                 ("External settlement", f"{trade.foreign_currency_code} {trade.closing_settlement_position_foreign_minor:,}", "Closing external-sector position"),
             ])
+        if snapshot.external_trade is not None:
+            government_rows.extend([
+                ("Import / export values", f"{trade.import_value_foreign_minor} / {trade.export_value_foreign_minor}",
+                 f"{trade.foreign_currency_code} minor units"),
+                ("Import / export converted values", f"{trade.import_converted_value_paise} / {trade.export_converted_value_paise}",
+                 "INR paise"),
+            ])
         _fill_table(self.government_table, government_rows)
+        scenario_rows = []
+        if snapshot.adaptation_enabled:
+            scenario_rows.append(f"Committed adaptation changes: {snapshot.adaptation_update_count} (up to 25 shown)")
+            scenario_rows.extend(f"{item.individual_id}: {item.previous_value} → {item.new_value} units, {item.reason}"
+                                 for item in snapshot.adaptation_updates)
+        else:
+            scenario_rows.append("Adaptation disabled.")
+        self.scenario_results.setText("\n".join(scenario_rows))
+        self._update_chart()
+
+    def _select_shock(self):
+        shock = self._selected().shock_applications[self.shock_number.value() - 1]
+        with QSignalBlocker(self.shock_offset):
+            self.shock_offset.setMaximum(max(0, len(shock.target_ids) - 1))
+            self.shock_offset.setValue(0)
+        self._show_shock()
+
+    def _show_shock(self):
+        shock = self._selected().shock_applications[self.shock_number.value() - 1]
+        offset = self.shock_offset.value()
+        targets = "\n".join(map(str, shock.target_ids[offset:offset + 10]))
+        self.shock_targets.setPlainText(
+            f"{shock.month:%Y-%m} · {shock.kind.value} · {shock.shock_id} · {shock.magnitude_basis_points:+} bp\n"
+            f"Affected: {shock.affected_entity_count}. Up to 10 UUIDs from offset {offset}.\n"
+            + (targets or "No affected entity UUIDs recorded.")
+        )
 
     def _trend_value(self, snapshot: MonthlySnapshot, index: int) -> float | None:
         if index == 0:
@@ -714,21 +1208,24 @@ class EconomicDashboard(QWidget):
 
     def _update_chart(self, index: int | None = None) -> None:
         index = self.trend_selector.currentIndex() if index is None else index
-        metric = self._TREND_LABELS[max(0, index)]
+        index = max(0, index)
+        metric = self._TREND_LABELS[index]
         self.chart.title = metric
         self.chart.empty_text = "Monthly history will appear after the first step"
-        history = self._history
+        history = self._history[:self.month_selector.currentIndex() + 1]
         if index == 10 and history and all(item.government_actual is None for item in history):
             self.chart.empty_text = "Wage tax is unavailable for this run"
             history = []
+        values = self._trend_cache.setdefault(index, [])
+        values.extend(self._trend_value(item, index) for item in history[len(values):])
         self.chart.set_data(
             [_date_label(item.month) for item in history],
-            [(metric, [self._trend_value(item, index) for item in history], "#00D9F5")],
+            [(metric, values[:len(history)], "#00D9F5")],
         )
 
 
 class ExperimentDashboard(QWidget):
-    """Read-only view over the already generated M6 CSV and manifest files."""
+    """Archive and user experiment comparisons with a separate compute worker."""
 
     comparison_changed = Signal(bool)
 
@@ -748,12 +1245,27 @@ class ExperimentDashboard(QWidget):
         heading.setWordWrap(True)
         layout.addWidget(heading)
         note = QLabel(
-            "Saved model scenarios only. These are not empirical Bengaluru estimates, "
-            "welfare measurements or policy recommendations. Results load from disk; this view never reruns M6."
+            "Synthetic model comparisons. The original M6 archive is the default. "
+            "Select a user experiment source to run a new comparison."
         )
         note.setObjectName("MutedText")
         note.setWordWrap(True)
         layout.addWidget(note)
+        outer = layout
+        self.source = QComboBox()
+        self.source.addItems(("Original archived M6", "User M6 experiment", "M5 adaptation comparison"))
+        outer.addWidget(self.source)
+        self.controls = ExperimentControls()
+        outer.addWidget(self.controls)
+        self.controls.hide()
+        self.controls.published.connect(self._job_result)
+        self.controls.began.connect(self._job_started)
+        self._archive = None
+        self._user_results = None
+        self._reports = {}
+        self.saved_panel = QWidget()
+        outer.addWidget(self.saved_panel)
+        layout = QVBoxLayout(self.saved_panel)
 
         selectors = _form()
         self.experiment_selector = QComboBox()
@@ -803,7 +1315,18 @@ class ExperimentDashboard(QWidget):
         monthly_layout.addWidget(self.month_table)
         results.addTab(monthly_page, "Monthly comparisons")
         layout.addWidget(results, 1)
+        self.m5_panel = QWidget()
+        m5_layout = QVBoxLayout(self.m5_panel)
+        self.m5_summary = EconomicDashboard._readout()
+        self.m5_month = QComboBox()
+        self.m5_detail = EconomicDashboard._readout()
+        for widget in (self.m5_summary, self.m5_month, self.m5_detail):
+            m5_layout.addWidget(widget)
+        outer.addWidget(self.m5_panel)
+        self.m5_panel.hide()
+        self.m5_month.currentIndexChanged.connect(self._m5_selection)
         self._load_saved_results()
+        self.source.currentIndexChanged.connect(self._source_changed)
 
     def _scenario_changed(self, *_args) -> None:
         experiment_id = self.experiment_selector.currentData()
@@ -821,27 +1344,75 @@ class ExperimentDashboard(QWidget):
 
     def _load_saved_results(self) -> None:
         try:
-            with (M6_OUTPUT / "m6_manifest.json").open(encoding="utf-8") as file:
-                manifest = json.load(file)
-            self._manifest = manifest
-            for attribute, filename in (
-                ("_monthly", "m6_monthly_paired_differences.csv"),
-                ("_per_seed", "m6_per_seed_paired_differences.csv"),
-                ("_summary", "m6_descriptive_summary.csv"),
-            ):
-                with (M6_OUTPUT / filename).open(encoding="utf-8-sig", newline="") as file:
-                    setattr(self, attribute, list(csv.DictReader(file)))
-            scenario_ids = {item.get("experiment_id", "") for item in manifest.get("experiments", [])}
-            scenario_rows = []
-            for scenario_id in sorted(scenario_ids):
-                with (M6_OUTPUT / f"{scenario_id}_monthly.csv").open(encoding="utf-8-sig", newline="") as file:
-                    scenario_rows.extend(csv.DictReader(file))
-            self._scenario_monthly = scenario_rows
+            self._archive = load_m6_results(M6_OUTPUT)
         except (OSError, ValueError, KeyError) as error:
             self.configuration_label.setText(f"Saved M6 results unavailable: {error}")
             self.integrity_label.setText("No experiment data loaded")
             return
+        self._apply_results(self._archive)
 
+    def _job_started(self):
+        self._reports.pop(self.controls.kind, None)
+        if self.controls.kind == "M6":
+            self._user_results = None
+        self._source_changed()
+
+    def _job_result(self, report, files):
+        self._reports[report["kind"]] = report
+        if report["kind"] == "M6":
+            self._user_results = files
+        self._source_changed()
+
+    def _source_changed(self):
+        source = self.source.currentIndex()
+        self.controls.setVisible(source != 0)
+        self.controls.select_kind("M5" if source == 2 else "M6")
+        data = self._archive if source == 0 else self._user_results if source == 1 else None
+        self.saved_panel.setVisible(source == 0 or (source == 1 and data is not None))
+        self.m5_panel.setVisible(source == 2)
+        self._comparison = None
+        if data is not None:
+            self._apply_results(data)
+        if source == 2:
+            report = self._reports.get("M5", {})
+            self.m5_summary.setText(
+                f"M5 {report.get('status', 'ready')}. Seeds: {report.get('seeds', ())}. "
+                f"Matched initialization: {report.get('initial_conditions_matched', 'unavailable')}. "
+                "The within-model comparison describes one seed."
+            )
+            self.m5_month.clear()
+            for record in report.get("months", []):
+                self.m5_month.addItem(record["month"].strftime("%Y-%m"))
+            self._m5_selection()
+        self.comparison_changed.emit(self.comparison is not None)
+
+    def _m5_selection(self):
+        rows = self._reports.get("M5", {}).get("months", [])
+        index = self.m5_month.currentIndex()
+        if not 0 <= index < len(rows):
+            self.m5_detail.clear()
+            return
+        row = rows[index]
+        lines = [
+            f"Control demand: {row['control']}", f"Adaptive demand: {row['adaptive']}",
+            f"Fulfilled difference: {row['fulfilled_difference']} units",
+            f"Committed updates: {len(row['updates'])} (up to 25 shown)",
+        ]
+        report = self._reports["M5"]
+        for key, title in (("adaptation_triggered", "Adaptation triggered"),
+                           ("parameter_trajectory_differs", "Parameter trajectory differs"),
+                           ("economic_trajectory_differs", "Economic trajectory differs")):
+            if key in report:
+                lines.append(f"{title}: {'yes' if report[key] else 'no'} across the comparison.")
+        lines.extend(f"{item['individual_id']}: {item['previous_value']} → {item['new_value']} units "
+                     f"(bounds {item['minimum_value']}–{item['maximum_value']}, rule {item['rule_version']}). "
+                     f"Evidence month {item['observation_month']:%Y-%m}, desired / affordable / fulfilled "
+                     f"{item['desired_units']} / {item['affordable_units']} / {item['fulfilled_units']} units. {item['reason']}"
+                     for item in row["updates"][:25])
+        self.m5_detail.setText("\n".join(lines))
+
+    def _apply_results(self, data) -> None:
+        self._manifest, self._monthly, self._per_seed, self._summary, self._scenario_monthly = data
         experiments = self._manifest.get("experiments", [])
         self.experiment_selector.clear()
         added_experiments: set[str] = set()
@@ -915,6 +1486,11 @@ class ExperimentDashboard(QWidget):
     @property
     def comparison(self) -> dict | None:
         """Export data for the current view, captured before a save dialog opens."""
+        source = self.source.currentIndex()
+        if source == 2:
+            return self._reports.get("M5")
+        if source == 1 and "M6" in self._reports:
+            return {**(self._comparison or {}), "experiment_provenance": self._reports["M6"]}
         return self._comparison
 
     @staticmethod

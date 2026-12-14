@@ -35,4 +35,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
             return verify_offline(window, report_path)
         finally:
             window.close()
+            if window.isVisible():
+                application.exec()
     return application.exec()

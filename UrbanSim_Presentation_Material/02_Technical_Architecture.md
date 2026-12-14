@@ -15,7 +15,9 @@ The current core is Python 3.13 (`pyproject.toml`, version 0.1.0), organized und
 - `simulation/event_transaction.py`: in-memory candidate-state plus optional Ledger-post boundary.
 - `simulation/proposals.py`, `coordination.py`, `state_effects.py`: immutable intent/validation/state-operation infrastructure; it is not the active minimal-economy transaction posting route.
 
-The project overview also describes GIS, ML/analytics, adaptive behavior and experimentation as planned platform layers. Treat them as roadmap directions beyond the active economy package described above.
+The native PySide6 window owns display controls. The simulation worker owns the live engine and retains immutable published closes. A separate experiment worker runs matched M5/M6 comparisons and validates completed-pair checkpoints. The GIS worker loads the fixed M4 sources and provides local MapLibre/WebChannel queries. M5 changes authorised preference parameters through a bounded deterministic rule. Trained ML remains deferred.
+
+The timeline and dashboard month selector address the same published records. The worker uses retained closes for historical queries and captures a compact bank-position summary at publication. Historical finance prevents fallback to live balances or operations. Executable branching would require additional Ledger and scheduler continuation state. [Temporal architecture diagram](Diagrams_and_Visuals/Diagrams/temporal_navigation.mmd)
 
 ## Architecture flow
 

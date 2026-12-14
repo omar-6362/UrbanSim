@@ -109,6 +109,7 @@ def test_file_actions_export_active_run_and_disable_after_reset(app, tmp_path, m
         month_path = tmp_path / "month"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(month_path), "JSON (*.json)"))
         window.export_month_action.trigger()
+        wait_for(lambda: window._pending_export is None)
         payload = json.loads(month_path.with_suffix(".json").read_text(encoding="utf-8"))
         assert payload["configuration"]["economy"]["seed"] == 123
         assert payload["months"][0]["month_number"] == 1
@@ -120,12 +121,14 @@ def test_file_actions_export_active_run_and_disable_after_reset(app, tmp_path, m
         history_path = tmp_path / "history.csv"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(history_path), "CSV (*.csv)"))
         window.export_history_action.trigger()
+        wait_for(lambda: window._pending_export is None)
         row = next(csv.DictReader(io.StringIO(history_path.read_text(encoding="utf-8"))))
         assert row["seed"] == "123" and row["wage_tax_assessed_paise"] == ""
 
         comparison_path = tmp_path / "comparison.json"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(comparison_path), "JSON (*.json)"))
         window.export_experiment_action.trigger()
+        wait_for(lambda: window._pending_export is None)
         comparison = json.loads(comparison_path.read_text(encoding="utf-8"))
         assert comparison["scenario"] == window.experiment_dashboard.experiment_selector.currentData()
         assert len(comparison["monthly_comparison"]) == 12

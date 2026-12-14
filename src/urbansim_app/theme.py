@@ -91,24 +91,28 @@ def stylesheet(theme: ThemeName) -> str:
         }}
         QFrame#MetricCard {{ background-color: {colors['panel_raised']}; border: 1px solid {colors['line']}; border-radius: 8px; }}
         QLabel#MetricValue {{ color: {colors['accent']}; font-size: 17pt; font-weight: 700; }}
-        QLabel#MetricCaption, QLabel#ConfigurationSummary, QLabel#ActiveConfiguration {{ color: {colors['muted']}; font-size: 8pt; }}
+        QLabel#MetricCaption, QLabel#ConfigurationSummary, QLabel#ActiveConfiguration {{ color: {colors['muted']}; font-size: 9pt; }}
         QGroupBox {{ color: {colors['accent']}; border: 1px solid {colors['line']}; border-radius: 7px; margin-top: 10px; padding: 9px; font-weight: 600; }}
         QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; }}
-        QTableWidget {{ background-color: {colors['panel']}; alternate-background-color: {colors['panel_raised']}; gridline-color: {colors['line']}; border: 1px solid {colors['line']}; border-radius: 5px; }}
+        QTableView {{ background-color: {colors['panel']}; alternate-background-color: {colors['panel_raised']}; gridline-color: {colors['line']}; border: 1px solid {colors['line']}; border-radius: 5px; }}
+        QTableView::item {{ padding: 2px 5px; }}
+        QTableView::item:selected {{ background-color: {colors['line']}; color: {colors['text']}; }}
         QHeaderView::section {{ background-color: {colors['panel_raised']}; color: {colors['accent']}; border: 0; border-bottom: 1px solid {colors['line']}; padding: 6px; font-weight: 600; }}
         QTabWidget::pane {{ border: 1px solid {colors['line']}; border-radius: 6px; }}
         QTabBar::tab {{ background-color: {colors['panel_raised']}; border: 1px solid {colors['line']}; padding: 6px 10px; }}
         QTabBar::tab:selected {{ color: {colors['accent']}; border-bottom: 2px solid {colors['accent']}; }}
-        QComboBox, QSpinBox, QDoubleSpinBox {{ background-color: {colors['panel_raised']}; border: 1px solid {colors['line']}; border-radius: 5px; padding: 5px; }}
+        QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QLineEdit, QPlainTextEdit {{ background-color: {colors['panel_raised']}; border: 1px solid {colors['line']}; border-radius: 5px; padding: 5px; }}
+        QPlainTextEdit {{ padding: 7px; selection-background-color: {colors['line']}; selection-color: {colors['text']}; }}
         QCheckBox {{ spacing: 7px; }}
-        QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPushButton:focus, QToolButton:focus {{
+        QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QLineEdit:focus,
+        QPlainTextEdit:focus, QPushButton:focus, QToolButton:focus {{
             border: 1px solid {colors['accent']};
         }}
         QScrollArea#InspectorScroll, QScrollArea#PanelScroll {{ background: transparent; border: 0; }}
         QFrame#InspectorAttributeRow {{ background: transparent; border-bottom: 1px solid {colors['line']}; }}
         QLabel#InspectorSection {{ color: {colors['accent']}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; margin-top: 9px; }}
-        QLabel#InspectorAttributeKey {{ color: {colors['muted']}; font-size: 8pt; }}
-        QLabel#InspectorAttributeValue, QLabel#InspectorDetail {{ color: {colors['text']}; font-size: 9pt; }}
+        QLabel#InspectorAttributeKey {{ color: {colors['muted']}; font-size: 9pt; }}
+        QLabel#InspectorAttributeValue, QLabel#InspectorDetail {{ color: {colors['text']}; font-size: 10pt; }}
         QPushButton#ClearSelectionButton {{ margin-top: 10px; color: {colors['accent']}; }}
         QWidget#MapWorkspace {{
             background-color: {colors['window']};
@@ -124,7 +128,7 @@ def stylesheet(theme: ThemeName) -> str:
         }}
         QLabel#MapError {{ color: {colors['amber']}; }}
         QLabel#ApplicationTitle {{ font-size: 15pt; font-weight: 700; }}
-        QLabel#PanelTitle {{ font-size: 10pt; font-weight: 700; }}
+        QLabel#PanelTitle {{ font-size: 11pt; font-weight: 700; }}
         QLabel#Kicker {{
             color: {colors['accent']};
             font-size: 8pt;
@@ -180,6 +184,7 @@ def stylesheet(theme: ThemeName) -> str:
             color: #FFFFFF;
             font-weight: 700;
         }}
+        QPushButton#PrimaryButton:disabled {{ background-color: {colors['panel']}; border-color: {colors['line']}; color: {colors['disabled']}; }}
         QProgressBar {{
             background-color: {colors['panel_raised']};
             border: 1px solid {colors['line']};
@@ -192,6 +197,9 @@ def stylesheet(theme: ThemeName) -> str:
             background-color: {colors['accent']};
             border-radius: 3px;
         }}
+        QSlider::groove:horizontal {{ background-color: {colors['line']}; height: 4px; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background-color: {colors['accent']}; width: 14px; margin: -5px 0; border-radius: 7px; }}
+        QSlider::handle:horizontal:disabled {{ background-color: {colors['disabled']}; }}
         QSplitter::handle {{ background-color: {colors['line']}; }}
         QSplitter::handle:horizontal {{ width: 4px; }}
         QSplitter::handle:vertical {{ height: 4px; }}

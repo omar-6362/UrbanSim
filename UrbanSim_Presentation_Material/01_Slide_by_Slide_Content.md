@@ -1,4 +1,4 @@
-# 30-slide content plan
+﻿# 30-slide content plan
 
 For every visual recommendation, see `Diagrams_and_Visuals/ASSET_INDEX.md`. Speaker notes are prompts for narration, not extra claims.
 
@@ -15,7 +15,8 @@ For every visual recommendation, see `Diagrams_and_Visuals/ASSET_INDEX.md`. Spea
 **Purpose:** Explain the paradigm. **Key information:** Individuals make bounded labor and consumption choices; firms hire and produce; markets allocate; institutions execute rules. Repeated local interactions form aggregate monthly outcomes. **Technical detail:** The scheduler controls when; domain decision rules control what. **Visual:** household-worker-firm-market loop. **Notes:** This implementation is rule-based; it is not currently ML-driven.
 
 ## 5. Scope and maturity
-**Purpose:** Establish project status. **Key information:** M0–M3 complete; M2 is the small synthetic 12-month economy; M3 adds semi-open institutional domains. M4 geospatial integration is planned next. M5–M7 are later planned milestones; their detailed mapping is not specified in the materials reviewed. **Technical detail:** M3 is not empirically calibrated. **Visual:** status timeline, completed foundation through M3 and planned milestones beyond. **Notes:** This status follows the project framing supplied for the presentation task; do not infer unprovided roadmap detail.
+
+Show the fixed M0–M7 roadmap from foundation through the host-verified dashboard. The v1.2 supplemental audit recorded 16 adequate, 11 partial and five inaccessible areas.
 
 ## 6. System architecture: compact simulation core
 **Purpose:** Show modules and boundaries. **Key information:** Economy model/config/state; domain logic for labor, production, markets, banking, government and trade; Ledger; event transaction boundary; monthly scheduler; metrics. Proposal/state-effect modules exist as separate infrastructure but are not the active minimal-economy posting path. **Technical detail:** `src/urbansim/economy`, `finance`, `simulation`. **Visual:** `architecture.mmd`. **Notes:** External future layers in project vision are not all implemented.
@@ -75,19 +76,25 @@ For every visual recommendation, see `Diagrams_and_Visuals/ASSET_INDEX.md`. Spea
 **Purpose:** Explain repeatable runs. **Key information:** Config, version, seed, stable IDs, RNG streams and close snapshots/history are recorded; identical configurations and seeds are expected to reproduce. **Technical detail:** Different seeds may change synthetic initialization/tie outcomes; no statistical inference from one run. **Visual:** two identical seeded run traces. **Notes:** The completion validation says seed-matched runs were compared; present as recorded evidence.
 
 ## 25. Validation evidence
-**Purpose:** Report tests honestly. **Key information:** Recorded M3 completion result: 168 tests passed. Coverage spans Ledger/money, event transaction, scheduler, economy, bank, government, M3 accounting contracts, trade, shocks and integration. **Technical detail:** Tests validate internal implementation contracts, not empirical validity or performance at 10,000 agents. **Visual:** test domains grid. **Notes:** State the test result is recorded acceptance evidence, not freshly rerun in package preparation.
 
-## 26. What the model does not establish
-**Purpose:** Prevent overclaim. **Key information:** No Bengaluru empirical calibration; no evidence of causal policy effects; no household pooled budget; no corporate tax; simplified one-good production/markets; in-memory event atomicity only; no crash-safe persistence. **Technical detail:** Project target scale 10,000+ is aspirational and not benchmarked. **Visual:** “current core / future directions” two-column. **Notes:** Limitations are part of model transparency.
+Use the v1.2 baseline and v1.2.1 results in the [verification notes](04_Implementation_and_Validation.md). Keep full pytest, native WebEngine, archive checks and the bounded target-scale workload separate.
 
-## 27. Roadmap: completed foundation
-**Purpose:** Show documented progression. **Key information:** M0–M3 completed per project status supplied: foundation/planning (exact M0 title not located), M1 specification/model contracts, M2 deterministic accounting/scheduler/minimal economy/12-month metrics, M3 semi-open banking/government/prices/trade/shocks. **Technical detail:** M1 §27 itself specifies M2 implementation sequence. **Visual:** completed timeline. **Notes:** M0’s exact scope/title is not specified in current tracked documentation; do not fabricate detail.
+## 26. Model and deployment limits
 
-## 28. M4: geospatial integration is next
-**Purpose:** Introduce near-term future. **Key information:** M4 is the planned/current next milestone, with geospatial integration as its next development direction. M1 and project overview identify candidate themes: administrative boundaries, roads, buildings/land use, locations, accessibility/connectivity. **Technical detail:** Candidate datasets in M1 §30 include IISc BUiS, OpenCity, OSM, Census of India; acquisition/licensing/version validation should be handled as this work is scoped. **Visual:** blank schematic spatial layers, labeled conceptual/not actual map. **Notes:** Do not show a fabricated Bengaluru choropleth.
+Explain the one-good scope, synthetic coefficients, provisional geography and process-local event atomicity. The target-scale run reconciled 3 of 12 months. Clean Windows installation, full target horizon and COM diagnosis remain open.
 
-## 29. M5–M7: planned, details to confirm
-**Purpose:** Leave room for future roadmap without invention. **Key information:** The inspected repository names future ML/adaptive behavior, experimentation/interface, analytics and data management ambitions, but does not provide an authoritative M5, M6 and M7 mapping or acceptance criteria. **Technical detail:** Do not assign these capabilities to a particular milestone. **Visual:** dashed future placeholders, labels “scope not verified.” **Notes:** Confirm source roadmap before turning placeholders into commitments.
+## 27. Temporal navigation and reproducibility
 
-## 30. Closing: transparent core, disciplined extension
-**Purpose:** Close with takeaway. **Key information:** UrbanSim now has a tested synthetic economy core and explicit monetary/physical accounting; next work should integrate real spatial context only after scope/data governance are defined. **Technical detail:** Preserve determinism, accounting, traceability, and agent autonomy as features grow. **Visual:** architecture path from M0–M3 to verified future work. **Notes:** Summarize what is demonstrated versus what remains ambition.
+Demonstrate Previous, Next, Latest and the slider. Show distinct selected and latest months. Explain frozen inspection, deterministic replay from initialization, completed M6 pair resumption and unavailable branching.
+
+## 28. M4 offline Bengaluru pilot
+
+Show the native map, four layers and a ward inspection. Explain EPSG:4326 display, EPSG:32643 measurement, provisional wards, schematic building heights and unavailable production agent placement.
+
+## 29. M5 adaptation, M6 experiments and M7 desktop
+
+Use the M5 results to show 15 bounded preference changes and unchanged fulfilled quantity. Show the M6 matched-seed figure with units and ranges. Explain the independent engine, GIS and experiment workers and scoped exports.
+
+## 30. Conclusion
+
+Summarise demonstrated decisions, traceable financial and physical outcomes, and reproducible synthetic comparisons. State the interpretation and execution limits before questions.

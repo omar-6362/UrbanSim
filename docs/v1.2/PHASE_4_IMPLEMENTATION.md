@@ -1,0 +1,43 @@
+# UrbanSim v1.2 Phase 4 implementation record
+
+## Coverage and scope
+
+The [integration matrix](CAPABILITY_INTEGRATION_MATRIX.md) records all 32 capability areas. Phase 4 changes the grade of B19, B27 and B32 based on verified desktop paths. Eight areas are adequate, 19 partial and five inaccessible.
+
+| Areas | Phase 4 disposition and evidence |
+|---|---|
+| B01–B05, B30 | UUID filtering and retained month-close metrics improve entity inspection. Latest-close relationship reads preserve the Phase 2 boundary. Older relationships, stock movements and detailed demand history are unavailable without a historical projection. Verified by the 10,000-row model test, accepted-configuration/inspection export integration test and native target probe. |
+| B06–B10, B12–B14, B17, B22 | Preserve typed controls and the Phase 3 market, shock, trade, banking, fiscal and adaptation paths. Finance export captures the selected worker-boundary lookup with scheduler month in the report. Higher-level configurable mechanisms remain within the existing model. Phase 2/3 tests cover balance, action gates, conversion, pricing, tax/ledger outcomes and real adaptation comparisons. |
+| B11, B23, B28 | Interbank/policy, trained ML and durable live restore have no usable backend. A new economic or persistence design would require separate review. |
+| B15–B16, B29 | Keep background controls, Cancel/Reset semantics and current failure/reconciliation evidence. The offline verifier now starts from the GUI-thread Ready state. JSON history optionally records a terminal execution failure separately from the reconciliation of published months. Generic desktop retry remains deferred until active-run recovery semantics can be established. |
+| B18–B21 | Original four layers, selection, themes and schematic extrusion remain in the map. Infrastructure queries reuse the existing GIS worker, which retains the prepared spatial data until orderly shutdown. Sorted road-node proximity and bounded ward-assigned footprint IDs are supported. The map bridge supplies source feature display anchors. B20 is conditional on authorized associations, and B21 has neither supplied production positions nor a placement pipeline. No production location or density inference is proposed. |
+| B24–B26 | Keep archived M6 distinct from user experiments and M5, along with the one-job limit and compatible completed-pair resume. The banner now describes all synthetic experiment sources. The application continues to export cancelled/incomplete status and completed pair provenance. |
+| B27, B31 | The File menu exports complete accepted settings before the first close, numeric entity month metrics with available detail, and bounded finance inspection. Report envelopes include source scope, timestamp, version and run identity where applicable. CSV and JSON history APIs retain their existing schema. Reports do not serialize the live engine. |
+| B32 | Help → Diagnostics performs background manifest hashing and an export-directory write probe. Qt availability, data preparation, local document loading and actual render confirmation are presented separately. The existing native offline command exercises the map, archive and two reconciled months. |
+
+Configuration import and presets remain optional and were deferred. There is no versioned input format that validates every module and UUID against a new run. Accepted settings can be exported for reproducibility. Full historical relationships, per-account balances and large audit replay would require a retention policy and performance review. A post-close fiscal action boundary, production agent placement and empirical calibration require separate domain or authorization decisions.
+
+## Spatial and environment checks
+
+- A feature selected through the original bridge provides a WGS84 representative point. Users can also supply longitude and latitude. The GIS worker transforms longitude first, using EPSG:4326 → EPSG:32643, validates the radius and returns up to ten road nodes by planar distance. It returns up to 20 assigned footprint IDs per ward page and no source geometry. Ward boundaries remain provisional and footprint counts say nothing about occupancy.
+- Checks report Passed, Failed, Unavailable, Not checked or Not applicable. Installed package metadata and imports are separate checks. The source manifest verifies seven M4 and 49 M6 files. A probe writes and cleans up a temporary file in the selected export directory.
+- On this host system Python was 3.14.5 and had no PySide6 module. The checkout environment ran Python 3.13.17 and imported Qt WebEngine and WebChannel with PySide6 6.12.1, GeoPandas 1.2.1 and Pyogrio 0.13.0. This confirms one reproducible cause of map dependency unavailability. It does not identify the cause of every prior report.
+- Native pytest reproduced diagnostic `0x8001010d` while opening a map test window and separately during a native M6 GUI test without an active map. The application smoke command and target GUI probe rendered the map without that diagnostic in their output. There is no verified root cause or causal link between the diagnostic and the broader native pytest stall. It remains open and was left visible.
+- The entry offline check rendered the map and ended with the simulation at Ready and zero months. Start was previously requested before the GUI gate had received Ready. The verifier now starts from its GUI-thread poll of the Ready state. The corrected native command passed with four layers (8 wards, 1,906 roads, 349 land-use polygons and 26,615 footprints), Ward 1 selection, four saved scenarios, two reconciled simulation months and zero blocked requests. This does not establish OS-wide offline isolation or fresh independent Windows deployment.
+
+## Measurements and verification
+
+- Native target probe, repeatable with `python Scripts/probe_v12_desktop.py` in the Windows project environment: seed 2026, 10,000 individuals, 2,500 households, 500 firms and 20 positions per firm. Government, banking operations, trade, configured shocks, dynamic pricing and adaptation were off. The map was enabled, with render and WebChannel readiness verified before initialization. Initialization took **1.879 s**, and one Step through published close took **89.262 s**. Ledger and inventory reconciled and the published close had zero failed or rejected events. Filtering to the final individual's UUID took **33.88 ms**, and filtering plus worker detail delivery took **131.01 ms**. A 50 ms Qt timer recorded 1,585 heartbeats and a maximum gap of **0.411 s**. Only **1 of 12 configured months** ran. The probe used the existing host under shared verification load.
+- Row-preparation microbenchmark on the same host and Python 3.13, Qt offscreen, 10,000 identical-shaped `IndividualMetrics` records with distinct UUIDs and a status tuple. Median of ten runs after one warm-up: constructing the former display tuples and formatting four paise columns took **48.90 ms**. Passing the same metrics/statuses through the lazy model reset took **0.81 ms**. This excludes painting, full dashboard aggregation and simulation work. No total-runtime speedup is inferred.
+- Full offscreen suite: **234 passed, 2 skipped** in 123.47 s. The skips were native WebEngine tests. Original data matched the SHA-256 manifest. The default seeded baseline comparison remains in the test suite.
+- Isolated native Windows selection: **12 passed** in 39.14 s, including both WebEngine checks, queued Infrastructure queries, the diagnostic/inspection export flow and the existing export compatibility checks. A broader native pytest selection stalled before completing and was stopped. The targeted selection reproduced `0x8001010d` and passed. Standalone native offline and target probes also completed.
+- Separate native Phase 2/3 selection: **12 passed** in 7.79 s, covering configuration, entity details, diagnostics, finance, shocks/trade, experiment resume, cancellation and window shutdown.
+
+## Files changed
+
+- Geographic UI and lifecycle: `spatial_lookup.py`, `map_widget.py`, `dashboard_views.py`, `main_window.py`, `app.py` and `offline_check.py`.
+- Reports and diagnostics: `diagnostics.py`, `finance_panel.py`, `financial_inspection.py`, `exports.py`, `src/urbansim/project_data.py` and `Scripts/verify_project_data.py`.
+- Verification: `tests/test_v12_phase4.py`, expanded native query assertions in `tests/test_desktop_foundation.py`, and `Scripts/probe_v12_desktop.py`.
+- Documentation: this record, `CAPABILITY_INTEGRATION_MATRIX.md` and `V1_2_IMPLEMENTATION_PLAN.md`.
+
+No Git operations were performed. Economic rules, scheduler order, Ledger and event invariants, original GIS/M6 content and the M0–M7 roadmap were preserved.

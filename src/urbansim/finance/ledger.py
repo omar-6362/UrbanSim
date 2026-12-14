@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from threading import RLock
+from itertools import islice
 from types import MappingProxyType
 from typing import Iterable, Mapping
 from uuid import UUID
@@ -149,6 +150,21 @@ class Ledger:
     def get_account(self, account_id: UUID) -> Account | None:
         with self._lock:
             return self._accounts.get(account_id)
+
+    def account_page(self, offset: int, limit: int) -> tuple[Account, ...]:
+        """Return a bounded read-only slice in account registration order."""
+        with self._lock:
+            return tuple(islice(self._accounts.values(), offset, offset + limit))
+
+    def posted_page(self, offset: int, limit: int, *, reversal_of: UUID | None = None,
+                    account_id: UUID | None = None) -> tuple[JournalTransaction, ...]:
+        """Return a bounded newest-first page without snapshotting the whole ledger."""
+        with self._lock:
+            match = (tx for tx in reversed(self._transactions.values())
+                     if tx.status is TransactionStatus.POSTED
+                     and (reversal_of is None or tx.reversal_of == reversal_of)
+                     and (account_id is None or any(entry.account_id == account_id for entry in tx.entries)))
+            return tuple(islice(match, offset, offset + limit))
 
     @property
     def transactions(self) -> tuple[JournalTransaction, ...]:

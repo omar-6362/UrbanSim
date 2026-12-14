@@ -71,7 +71,9 @@ class AdaptationComparison:
         return self.parameter_trajectory_differs or self.economic_trajectory_differs
 
 
-def run_adaptation_comparison(config: EconomyConfig | None = None) -> AdaptationComparison:
+def run_adaptation_comparison(
+    config: EconomyConfig | None = None, *, progress: Callable[[str], None] | None = None,
+) -> AdaptationComparison:
     """Run matched 12-month control and M5.2 adaptive simulations."""
     base = EconomyConfig() if config is None else config
     if base.months != 12:
@@ -90,7 +92,9 @@ def run_adaptation_comparison(config: EconomyConfig | None = None) -> Adaptation
         raise AssertionError("control and adaptive runs do not share identical initialized state")
 
     months = []
-    for _ in range(12):
+    for index in range(12):
+        if progress:
+            progress(f"M5 paired month {index + 1}/12 started")
         control_close, control_metrics = control.run_month()
         adaptive_close, adaptive_metrics = adaptive.run_month()
         if control_close.month != adaptive_close.month:
@@ -106,6 +110,8 @@ def run_adaptation_comparison(config: EconomyConfig | None = None) -> Adaptation
             adaptive_updates=tuple(item for item in adaptive.state.behaviour_parameter_updates
                                    if item.update_month == adaptive_close.month),
         ))
+        if progress:
+            progress(f"M5 paired month {index + 1}/12 completed")
         if not (control_metrics.ledger_reconciled and control_metrics.inventory_reconciled
                 and adaptive_metrics.ledger_reconciled and adaptive_metrics.inventory_reconciled):
             raise AssertionError("paired run failed a monthly accounting or inventory reconciliation")
@@ -393,9 +399,11 @@ def _write_pair_checkpoint(path: Path, pair: PairedExperiment) -> None:
 
 def _valid_pair_checkpoint(path: Path, experiment_id: str, seed: int, config: EconomyConfig) -> bool:
     try:
+        if path.is_symlink():
+            return False
         data=json.loads(path.read_text(encoding="utf-8"))
         filename=Path(data["csv"])
-        if filename.is_absolute() or filename.name != data["csv"] or filename.name in (".", ".."):
+        if filename != Path(path.with_suffix(".csv").name):
             return False
         checkpoint_root=path.parent.resolve()
         csv_path=path.parent/filename
@@ -404,8 +412,36 @@ def _valid_pair_checkpoint(path: Path, experiment_id: str, seed: int, config: Ec
         if "csv_sha256" in data and hashlib.sha256(csv_path.read_bytes()).hexdigest() != data["csv_sha256"]:
             return False
         with csv_path.open(newline="",encoding="utf-8") as h: rows=list(csv.DictReader(h))
-        expected = json.loads(json.dumps(asdict(config), default=str))
-        return (data["status"]=="complete" and data["experiment_id"]==experiment_id and data["seed"]==seed and data["months"]==12 and data["initial_conditions_matched"] is True and len(rows)==24 and {r["arm"] for r in rows}=={"baseline","intervention"} and {r["experiment_id"] for r in rows}=={experiment_id} and {int(r["seed"]) for r in rows}=={seed} and all(r["ledger_reconciled"]=="True" and r["inventory_reconciled"]=="True" and r["failed_events"]=="0" and r["rejected_events"]=="0" for r in rows) and all(json.loads(r["settings_json"])["economy"]==expected for r in rows) and data["baseline_settings"]["economy"]==expected and data["intervention_settings"]["economy"]==expected)
+        if experiment_id == "wage_tax_sensitivity":
+            baseline = _experiment_arm_settings(config, GovernmentConfig(wage_tax_rate_basis_points=0), ())
+            intervention = _experiment_arm_settings(config, GovernmentConfig(wage_tax_rate_basis_points=500), ())
+        else:
+            try:
+                kind, magnitude, shock_id = next(
+                    (kind, magnitude, shock_id) for name, _, kind, magnitude, shock_id
+                    in _M6_SHOCK_EXPERIMENTS if name == experiment_id
+                )
+            except StopIteration:
+                return False
+            shock = ShockConfig(UUID(int=shock_id), kind, magnitude, _month_offset(config.start_month, 3), 3)
+            baseline = _experiment_arm_settings(config, None, ())
+            intervention = _experiment_arm_settings(config, None, (shock,))
+        expected = {"baseline": json.loads(baseline), "intervention": json.loads(intervention)}
+        expected_rows = {(arm, _month_offset(config.start_month, i)) for arm in expected for i in range(12)}
+        return (
+            data["status"] == "complete" and data["experiment_id"] == experiment_id and data["seed"] == seed
+            and data["months"] == 12 and data["initial_conditions_matched"] is True and len(rows) == 24
+            and {(row["arm"], datetime.fromisoformat(row["month"])) for row in rows} == expected_rows
+            and data["baseline_settings"] == expected["baseline"]
+            and data["intervention_settings"] == expected["intervention"]
+            and all(
+                row["experiment_id"] == experiment_id and int(row["seed"]) == seed
+                and row["ledger_reconciled"] == row["inventory_reconciled"] == "True"
+                and row["failed_events"] == row["rejected_events"] == "0"
+                and json.loads(row["settings_json"]) == expected[row["arm"]]
+                for row in rows
+            )
+        )
     except (OSError,ValueError,KeyError,TypeError):
         return False
 

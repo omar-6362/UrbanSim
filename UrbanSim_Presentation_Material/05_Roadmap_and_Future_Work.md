@@ -1,28 +1,12 @@
-# Roadmap and future work
+﻿# Roadmap and boundaries
 
-## Roadmap accuracy note
+The [official roadmap](../docs/ROADMAP.md) records M0 Foundation, M1 Economic specification, M2 Minimal simulation, M3 Complete semi-open economy, M4 Bengaluru geospatial integration, M5 Adaptive agents / ML and M6 Experimentation as completed within their recorded scopes. M7 Functional simulation dashboard is implemented and host-verified. M5 includes the decision to defer trained ML.
 
-The project owner states that M0–M3 are complete, M4 is the planned/current next milestone, and M5–M7 are planned. The repository contains M1–M3 specification/planning material but no authoritative, detailed M0–M7 roadmap mapping. Therefore, only known statuses and themes are stated below. Do not promote the project overview's aspirational architecture into milestone commitments.
+v1.2 documented 16 adequate, 11 partial and five inaccessible capabilities. v1.2.1 adds read-only temporal navigation and readability refinements within the same model. [v1.2 closeout](../docs/v1.2/V1_2_CLOSEOUT.md) · [v1.2.1 change record](../docs/v1.2/V1_2_1_CHANGE_RECORD.md)
 
-| Milestone | Status for presentation | Verifiable scope |
-|---|---|---|
-| M0 | Complete (owner-provided status) | Exact title/acceptance scope not present in inspected docs. Describe only as project foundation if needed and label exact scope unverified. |
-| M1 | Complete | Economic/system specification and baseline contracts; `docs/M1_SPECIFICATION.md`. M1 is a specification milestone, not all specified subsystems implemented. |
-| M2 | Complete | Integer-paise Ledger, deterministic scheduler, synthetic minimal economy and 12-month metrics; `docs/M2_MINIMAL_ECONOMY.md`. |
-| M3 | Complete | Semi-open economy: banking, government, dynamic prices, external trade and lightweight economic shocks; `docs/M3_SPECIFICATION.md`. Synthetic, not Bengaluru-calibrated. Recorded acceptance: 168 tests passed. |
-| M4 | Planned/current next | Geospatial integration is the next development direction. M1 §18/§30 and project overview discuss geography and candidate data; detailed M4 acceptance criteria should follow the approved milestone plan. |
-| M5 | Planned | Exact mapping/title and acceptance scope not found. Project overview lists ML/analytics/adaptive behavior as future platform vision, but does not assign it to M5. |
-| M6 | Planned | Exact mapping/title and acceptance scope not found. |
-| M7 | Planned | Exact mapping/title and acceptance scope not found. |
+## Boundaries for the defence
 
-## M4 planning themes
-
-The M1 specification describes future spatial entities, boundary choices, location, transport/accessibility and resource constraints. Candidate sources to evaluate include IISc Bengaluru Urban Information System, OpenCity, OpenStreetMap, Census of India, RBI DBIE and World Bank data (`M1_SPECIFICATION.md` §30). The document calls them candidates: the repository does not establish that datasets were acquired, licensed, cleaned, versioned or validated. M4 should define geographic boundary/version, source licensing and provenance, coordinate systems, linkage between agents/firms and locations, and tests before spatial results are presented as facts.
-
-## Future vision kept separate
-
-The project overview describes ML anomaly analysis, bounded agent-specific parameter adaptation, scenario comparisons, interfaces and visualization. AGENTS.md also sets governance constraints: ML may influence authorized parameters but cannot directly select actions, allocate resources or edit the Ledger. These are project-level future capabilities; the current materials do not assign them to M5, M6 or M7. Use the authoritative roadmap before assigning them to a milestone.
-
-## Decision and information gap
-
-Before creating a committed roadmap slide for M5–M7, obtain the existing approved M0–M7 roadmap or ask the project owner to confirm titles/scope. This material intentionally preserves the gap rather than inventing three milestone definitions.
+- Geographic placement needs authorised agent assignments. The pilot layers supply source geography at a fixed vintage.
+- Interbank policy, trained ML and durable live restoration have no usable backend. Branching would require a complete continuation-state contract spanning the Ledger, scheduler, domain state and RNGs.
+- Broad fiscal mutation and historical per-account balance reconstruction remain outside the verified UI contract. Setup fiscal actions keep their existing gates.
+- The 10,000-individual run completed three of twelve configured months. Target-horizon and clean Windows installation remain outstanding. Native diagnostic `0x8001010d` has an unresolved cause.

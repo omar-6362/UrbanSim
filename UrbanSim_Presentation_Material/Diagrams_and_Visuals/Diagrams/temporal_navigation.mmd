@@ -1,0 +1,12 @@
+flowchart LR
+  UI[Timeline and dashboard month selector] --> Month[Selected published month]
+  Worker[Simulation worker and live engine] --> Close[Immutable monthly close]
+  Worker --> Position[Bank position captured at publication]
+  Close --> Read[Worker-owned read-only inspection]
+  Position --> Read
+  Month --> Read
+  Month --> Metrics[Published metrics and charts]
+  Read --> Reports[Scoped details and exports]
+  Controls[Start, pause and step] --> Worker
+  Geo[Fixed M4 data and GIS worker] --> Map[Independent offline MapLibre view]
+  Experiments[Experiment worker] --> Pairs[M6 completed-pair checkpoints]

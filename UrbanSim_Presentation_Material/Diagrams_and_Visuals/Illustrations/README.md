@@ -1,3 +1,3 @@
-# Illustrations
+﻿# Illustrations
 
-No raster conceptual illustrations are included because the key concepts are better served by repo-native Mermaid diagrams and an actual model-output chart. For title/closing decoration, a teammate may create original vector geometry in PowerPoint (city blocks connected to household, firm and ledger symbols) without depicting real Bengaluru locations or screens not evidenced by the repository. Do not use generic AI imagery as a substitute for evidence. No external image license or attribution applies to the diagrams/chart supplied in this package.
+This directory records a deliberate presentation choice. Use the [entity diagram](../Diagrams/entities.mmd) or [temporal diagram](../Diagrams/temporal_navigation.mmd) for conceptual illustrations, and the [native captures](../Screenshots/README.md) and [archived effect sizes](../ASSET_INDEX.md) for evidence. Separate decorative imagery adds no technical information to the defence.

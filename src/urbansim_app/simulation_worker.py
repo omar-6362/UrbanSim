@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import islice
 from threading import Condition, Event
+from uuid import UUID, uuid4
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal, Slot
 
+from urbansim.economy.banking import BankPosition
 from urbansim.economy.metrics import (
     ExternalTradeMetrics,
     FirmMetrics,
@@ -17,12 +20,20 @@ from urbansim.economy.metrics import (
     ProductMarketMetrics,
 )
 from urbansim.economy.model import (
+    BehaviourParameterUpdateRecord,
     EconomyConfig,
     GovernmentConfig,
     GovernmentMonthlyActual,
+    PriceObservation,
     ShockApplicationRecord,
 )
 from urbansim.economy.simulation import MonthCancelled
+from urbansim.simulation.scheduler import MonthlyClose
+from urbansim_app.inspection import DetailRequest, EventDiagnostic, closed_entity_detail, entity_detail, event_diagnostics
+from urbansim_app.financial_inspection import (
+    FinanceCommand, FinanceLookup, OperationRecord, apply_finance_command, closed_finance_report, finance_report,
+)
+from urbansim_app.module_settings import RunModules
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +57,14 @@ class MonthlySnapshot:
     government_actual: GovernmentMonthlyActual | None
     external_trade: ExternalTradeMetrics | None
     shock_applications: tuple[ShockApplicationRecord, ...]
+    run_id: str | None = None
+    event_diagnostics: tuple[EventDiagnostic, ...] | None = None
+    configuration_fingerprint: str | None = None
+    adaptation_updates: tuple[BehaviourParameterUpdateRecord, ...] = ()
+    adaptation_update_count: int = 0
+    adaptation_enabled: bool = False
+    desired_demand: tuple[tuple[UUID, int], ...] = ()
+    price_observations: tuple[PriceObservation, ...] = ()
 
     @classmethod
     def from_metrics(
@@ -89,7 +108,16 @@ class SimulationWorker(QObject):
     month_completed = Signal(object, int, int)
     completed = Signal()
     failed = Signal(str)
+    failure_details = Signal(str)
+    detail_requested = Signal(object)
+    detail_ready = Signal(object, str)
     initialize_requested = Signal(object, object)
+    initialize_modules_requested = Signal(object, object, object)
+    modules_accepted = Signal(object, str)
+    finance_requested = Signal(object)
+    finance_ready = Signal(object, str)
+    command_requested = Signal(str, object, int)
+    command_finished = Signal(str, object)
     start_requested = Signal()
     pause_requested = Signal()
     step_requested = Signal()
@@ -102,12 +130,18 @@ class SimulationWorker(QObject):
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._advance_one_month)
         self.initialize_requested.connect(self.initialize, Qt.ConnectionType.QueuedConnection)
+        self.initialize_modules_requested.connect(self.initialize, Qt.ConnectionType.QueuedConnection)
+        self.finance_requested.connect(self.inspect_finance, Qt.ConnectionType.QueuedConnection)
+        self.command_requested.connect(self.execute_finance, Qt.ConnectionType.QueuedConnection)
+        self._modules = RunModules()
+        self._operations = {}
         self.start_requested.connect(self.start_or_resume, Qt.ConnectionType.QueuedConnection)
         self.pause_requested.connect(self.request_pause, Qt.ConnectionType.DirectConnection)
         self.pause_requested.connect(self.pause, Qt.ConnectionType.QueuedConnection)
         self.step_requested.connect(self.step, Qt.ConnectionType.QueuedConnection)
         self.reset_requested.connect(self.reset, Qt.ConnectionType.QueuedConnection)
         self.cancel_requested.connect(self.cancel, Qt.ConnectionType.QueuedConnection)
+        self.detail_requested.connect(self.inspect_entity, Qt.ConnectionType.QueuedConnection)
         self._simulation = None
         self._configuration: EconomyConfig | None = None
         self._government_config: GovernmentConfig | None = None
@@ -120,6 +154,10 @@ class SimulationWorker(QObject):
         self._cancel_pending = False
         self._waiting_in_month = False
         self._single_month = False
+        self._run_id: str | None = None
+        self._last_published_month: datetime | None = None
+        self._published_closes: dict[datetime, tuple[MonthlyClose[object], BankPosition | None]] = {}
+        self._phase = ""
 
     def request_pause(self) -> None:
         with self._control:
@@ -139,6 +177,10 @@ class SimulationWorker(QObject):
             self._control.notify_all()
             return True
 
+    def is_waiting_in_month(self) -> bool:
+        with self._control:
+            return self._waiting_in_month
+
     def _checkpoint(self, phase: str | None) -> None:
         with self._control:
             if self._cancel_pending:
@@ -152,6 +194,7 @@ class SimulationWorker(QObject):
                     raise MonthCancelled
                 self._emit_status("running")
         if phase:
+            self._phase = phase
             self.execution_phase.emit(phase)
 
     def _emit_status(self, status: str) -> None:
@@ -182,18 +225,25 @@ class SimulationWorker(QObject):
         self.initialization_phase.emit(phase)
 
     @Slot(object, object)
+    @Slot(object, object, object)
     def initialize(
         self,
         config: EconomyConfig,
         government_config: GovernmentConfig | None,
+        modules: RunModules = RunModules(),
     ) -> None:
         """Create a fresh simulation entirely inside the worker thread."""
         self._timer.stop()
         self._configuration = config
         self._government_config = government_config
+        self._modules = modules
+        self._operations.clear()
         self._simulation = None
         self._completed_run = None
         self._months_completed = 0
+        self._last_published_month = None
+        self._published_closes.clear()
+        self._run_id = None
         self._status = "initializing"
         self.status_changed.emit(self._status, 0, config.months)
         try:
@@ -203,6 +253,7 @@ class SimulationWorker(QObject):
                 config,
                 government_config=government_config,
                 report_phase=self._report_initialization_phase,
+                **modules.engine_arguments(),
             )
             if self._cancel_initialization.is_set():
                 raise InitializationCancelled
@@ -220,11 +271,71 @@ class SimulationWorker(QObject):
             self._cancel_initialization.clear()
 
         self._simulation = simulation
+        self._run_id = str(uuid4())
         self._completed_run = None
         self._months_completed = 0
         self._status = "ready"
+        self.modules_accepted.emit(modules, self._run_id)
         self.initialized.emit(config, government_config)
         self.status_changed.emit(self._status, 0, config.months)
+
+    @Slot(object)
+    def inspect_entity(self, request: DetailRequest) -> None:
+        if request.run_id != self._run_id:
+            return
+        published = self._published_closes.get(request.month)
+        if published is None:
+            detail = "Relationship and event detail is unavailable for this closed month. Monthly totals remain available."
+        elif (request.month == self._last_published_month and self._simulation is not None
+              and self._status in {"paused", "completed"} and not self.is_waiting_in_month()):
+            detail = entity_detail(self._simulation.state, request)
+        else:
+            detail = closed_entity_detail(published[0].snapshot.state, request)
+        self.detail_ready.emit(request, detail)
+
+    @Slot(object)
+    def inspect_finance(self, request: FinanceLookup) -> None:
+        if request.run_id != self._run_id:
+            return
+        try:
+            if request.month is None:
+                if self._simulation is None or self._status not in {"ready", "paused", "completed"}:
+                    report = "Current finance detail requires an idle worker boundary."
+                else:
+                    report = finance_report(self._simulation, request.section, request.identifier, request.offset)
+            else:
+                published = self._published_closes.get(request.month)
+                report = (closed_finance_report(published[0], request, published[1]) if published else
+                          "Published finance detail is unavailable for this month.")
+        except (KeyError, ValueError) as error:
+            report = str(error)
+        self.finance_ready.emit(request, report)
+
+    @Slot(str, object, int)
+    def execute_finance(self, run_id: str, command: FinanceCommand, completed_months: int | None = None) -> None:
+        if run_id != self._run_id or self._simulation is None:
+            return
+        if command.token in self._operations:
+            self.command_finished.emit(run_id, self._operations[command.token])
+            return
+        sim = self._simulation
+        sequence = len(self._operations) + 1
+        month = sim.scheduler.clock.current_month.isoformat()
+        try:
+            if completed_months is not None and completed_months != self._months_completed:
+                raise ValueError("The confirmed month boundary has expired. Review the operation again.")
+            outcome = apply_finance_command(sim, command, sequence, self._status)
+            if outcome is None:
+                failure = sim.event_failures[-1]
+                record = OperationRecord(sequence, month, command, failure.status.value,
+                                         failure.event_id, reason=failure.reason)
+            else:
+                record = OperationRecord(sequence, month, command, outcome.status.value,
+                                         outcome.event_id, outcome.transaction_id, outcome.reason)
+        except (TypeError, ValueError) as error:
+            record = OperationRecord(sequence, month, command, "rejected", reason=str(error))
+        self._operations[command.token] = record
+        self.command_finished.emit(run_id, record)
 
     @Slot()
     def start_or_resume(self) -> None:
@@ -270,16 +381,18 @@ class SimulationWorker(QObject):
     def reset(self) -> None:
         if self._configuration is None:
             return
-        self.initialize(self._configuration, self._government_config)
+        self.initialize(self._configuration, self._government_config, self._modules)
 
     @Slot()
     def _advance_one_month(self) -> None:
         if self._simulation is None:
             return
+        month = self._simulation.scheduler.clock.current_month
         try:
             self._checkpoint("Preparing month")
-            _, metrics = self._simulation.run_month(checkpoint=self._checkpoint)
+            close, metrics = self._simulation.run_month(checkpoint=self._checkpoint)
             self._checkpoint("Publishing monthly snapshot")
+            position = self._simulation.bank_position if self._simulation.banking_config is not None else None
             self._months_completed += 1
             count = self._months_completed
             total = self._simulation.config.months
@@ -287,7 +400,29 @@ class SimulationWorker(QObject):
                 ((str(person_id), person.status.value) for person_id, person in self._simulation.state.individuals.items()),
                 key=lambda item: item[0],
             ))
-            snapshot = MonthlySnapshot.from_metrics(metrics, employment_status)
+            updates = ()
+            update_count = 0
+            if self._simulation.config.adaptive_behavior_enabled:
+                records = self._simulation.state.behaviour_parameter_updates
+                update_count = sum(item.update_month == metrics.month for item in records)
+                updates = tuple(islice((item for item in records if item.update_month == metrics.month), 25))
+            state = self._simulation.state
+            desired = {}
+            for record in state.demand.values():
+                if record.month == metrics.month:
+                    desired[record.product_id] = desired.get(record.product_id, 0) + record.desired_units
+            snapshot = replace(
+                MonthlySnapshot.from_metrics(metrics, employment_status),
+                run_id=self._run_id,
+                event_diagnostics=event_diagnostics(self._simulation, metrics.month),
+                configuration_fingerprint=metrics.metadata.configuration_fingerprint,
+                adaptation_updates=updates, adaptation_update_count=update_count,
+                adaptation_enabled=self._simulation.config.adaptive_behavior_enabled,
+                desired_demand=tuple(desired.items()),
+                price_observations=tuple(state.price_history.get(metrics.month, {}).values()),
+            )
+            self._last_published_month = metrics.month
+            self._published_closes[metrics.month] = (close, position)
             self.month_completed.emit(snapshot, count, total)
             if count >= total:
                 # run() returns the established completed-run object. It is kept
@@ -312,5 +447,16 @@ class SimulationWorker(QObject):
             self._status = "failed"
             count = self._months_completed
             total = self._simulation.config.months
+            diagnostics = event_diagnostics(self._simulation, month)
+            lines = [f"Run failure while processing {month:%Y-%m}. Stage: {self._phase or 'unavailable'}.", str(error)]
+            for item in diagnostics:
+                lines.append(
+                    f"{item.event_type} {item.event_id}: {item.status}, {item.reason} "
+                    f"(journal: {item.transaction_id or 'unavailable'}, "
+                    f"engine retry eligible: {'yes' if item.retry_eligible else 'no'})"
+                )
+            if any(item.retry_eligible for item in diagnostics):
+                lines.append("Desktop retry is unavailable. Preserve published results and reset to rerun.")
+            self.failure_details.emit("\n".join(lines))
             self.failed.emit(str(error))
             self.status_changed.emit(self._status, count, total)

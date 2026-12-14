@@ -26,12 +26,17 @@ def verify_offline(window, report_path: Path) -> int:
     loop = QEventLoop()
     timer = QTimer()
     waiting = False
+    started = False
 
     def poll() -> None:
-        nonlocal waiting
+        nonlocal waiting, started
         if window._simulation_status == "failed" or workspace._loading_label.objectName() == "MapError":
             loop.quit()
             return
+        # Poll the status already applied to the window on the GUI thread.
+        if window._simulation_status == "ready" and not started:
+            started = True
+            window._start_or_resume_simulation()
         if workspace.web_view is None or waiting:
             return
         page = workspace.web_view.page()
@@ -74,7 +79,6 @@ def verify_offline(window, report_path: Path) -> int:
     panel.firm_count.setValue(3)
     panel.positions.setValue(2)
     panel.months.setValue(2)
-    window._simulation_worker.initialized.connect(window._start_or_resume_simulation)
     panel.initialize_button.click()
     timer.timeout.connect(poll)
     timer.start(200)

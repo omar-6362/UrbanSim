@@ -50,6 +50,9 @@
 - Integrated monthly run and invariants: `simulation.py`, `accounting_contracts.py`, `metrics.py`.
 - Tests: `tests/test_ledger.py`, `test_event_transaction.py`, `test_scheduler.py`, `test_economy.py`, `test_banking.py`, `test_government.py`, `test_external_trade.py`, `test_shocks.py`, `test_m3_accounting_contracts.py`, `test_m3_integration.py`.
 
-## Geographic data candidates and licensing
+## Geographic and temporal references
 
-M1 §30 lists IISc Bengaluru Urban Information System, OpenCity, OpenStreetMap, Census of India, RBI DBIE and World Bank Data as candidates to investigate. No such source is represented here as downloaded or used. Before use, record dataset version, attribution, license/terms, geographic coverage, date, transformations and reproducible provenance. OpenStreetMap requires attribution and its ODbL terms; check current terms at acquisition. This package embeds no external geographic data or map asset.
+- [M4 accepted scope](../docs/M4_ACCEPTANCE.md) and [source attribution](../docs/REPRODUCIBILITY.md) describe the fixed pilot layers and unresolved reuse terms.
+- [M5 matched evaluation](../docs/M5_EVALUATION.md) and [M6 matched-seed evaluation](../docs/M6_EVALUATION.md) give the experimental assumptions and measured synthetic outputs.
+- [v1.2 capability matrix](../docs/v1.2/CAPABILITY_INTEGRATION_MATRIX.md) records desktop accessibility. The [v1.2.1 change record](../docs/v1.2/V1_2_1_CHANGE_RECORD.md) records the temporal read path and new verification.
+- A **published close** is an immutable record of a completed month. A **deterministic rerun** starts from matching configuration, seed and commands. An **M6 pair checkpoint** can reuse a completed scenario/seed result. A **branch** would require continuing a new run from a historic execution state.
