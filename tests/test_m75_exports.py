@@ -19,6 +19,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 from urbansim.economy.model import EconomyConfig, GovernmentConfig
+from urbansim.economy import simulation
+from urbansim.economy.sale_replay import load_capture
 from urbansim.economy.simulation import MinimalEconomySimulation
 from urbansim_app import map_widget
 from urbansim_app.dashboard_views import EconomicDashboard, ExperimentDashboard, M6_OUTPUT
@@ -77,6 +79,45 @@ def test_history_csv_and_selected_json_follow_engine_metrics(app):
     consumption_inr = Decimal(rows[0]["consumer_spending_paise"]) / 100
     assert dashboard.cards[2].value.text() == f"₹{consumption_inr:,.2f}"
     assert dashboard.market_table.item(0, 5).text() == f"{first_metrics.markets[0].real_price_basis_points / 100:.2f}%"
+
+
+def test_export_sale_failure_before_any_close(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(map_widget, "QWebEngineView", None)
+
+    def fail(*args):
+        raise MemoryError
+
+    monkeypatch.setattr(simulation, "apply_sale", fail)
+    window = MainWindow()
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 15
+        while not predicate() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert predicate(), window.simulation_status.text()
+
+    try:
+        panel = window.configuration_panel
+        panel.population.setValue(24)
+        panel.firm_count.setValue(4)
+        panel.months.setValue(1)
+        panel.initialize_button.click()
+        wait_for(window.step_button.isEnabled)
+        window.step_button.click()
+        wait_for(lambda: window._simulation_status == "failed")
+        assert not window._simulation_history and not window.export_history_action.isEnabled()
+        assert window.export_sale_failure_action.isEnabled()
+        path = tmp_path / "sale.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(path), "JSON (*.json)"))
+        window.export_sale_failure_action.trigger()
+        wait_for(lambda: window._pending_export is None)
+        capture = load_capture(path.read_text(encoding="utf-8"))
+        assert capture.failure.exception_type == "MemoryError"
+        assert capture.failure.phase == "preparation"
+        assert capture.context.event_type == "sale"
+    finally:
+        window.close()
+        wait_for(lambda: not window._workers_running())
 
 
 def test_file_actions_export_active_run_and_disable_after_reset(app, tmp_path, monkeypatch):

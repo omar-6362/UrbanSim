@@ -320,6 +320,9 @@ def test_failed_wage_post_preserves_prior_events_and_month_can_resume_after_retr
     assert committed_wages  # earlier wage events stay committed
     failed_id = simulation.retryable_event_ids[0]
     assert any(item.event_id == failed_id and item.reason == reason for item in simulation.event_failures)
+    failed_outcome = next(item for item in simulation.event_transactions.outcomes if item.event_id == failed_id)
+    assert failed_outcome.status is EconomicEventStatus.FAILED_BEFORE_COMMIT
+    assert failed_outcome.reason == reason
     assert all(outcome.status is not EconomicEventStatus.RECOVERY_REQUIRED
                for outcome in simulation.event_transactions.outcomes)
 

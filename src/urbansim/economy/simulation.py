@@ -9,7 +9,7 @@ from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timedelta
 from sys import intern
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from uuid import UUID
 
 from urbansim.economy.accounting_contracts import validate_m3_financial_contracts
@@ -28,7 +28,7 @@ from urbansim.economy.labour import apply_match, match_applications, submit_appl
 from urbansim.geography.population import (
     AllocationConfig, PublishedWardSummary, Ward, allocate_wards, eligible_firms_by_person, publish_ward_summary,
 )
-from urbansim.economy.market import SalePlan, apply_sale, form_demand, plan_sales
+from urbansim.economy.market import SalePlan, apply_sale, form_demand, plan_sales, sale_cash_rejection
 from urbansim.economy.metrics import MonthlyMetrics, build_monthly_metrics
 from urbansim.economy.government import assessment_transaction, collection_transaction, update_liability, wage_tax_paise
 from urbansim.economy.model import (
@@ -58,6 +58,7 @@ from urbansim.economy.model import (
 from urbansim.economy.production import apply_production
 from urbansim.economy.trade import apply_trade_record, plan_trade_record
 from urbansim.finance import EntrySide, JournalEntry, JournalTransaction, Ledger
+from urbansim.finance.ledger import TransactionStatus
 from urbansim.simulation.event_transaction import (
     EconomicEventOutcome,
     EconomicEventStatus,
@@ -74,6 +75,9 @@ from urbansim.simulation.scheduler import (
     SimulationStage,
     SubsystemRngs,
 )
+
+if TYPE_CHECKING:
+    from urbansim.economy.sale_replay import SaleCapture
 
 
 class MonthCancelled(Exception):
@@ -474,6 +478,7 @@ class MinimalEconomySimulation:
         self._decision_quantities: dict[UUID, int] = {}
         self._retries: dict[UUID, _RetryRequest] = {}
         self._failures: list[EventFailure] = []
+        self.sale_failure_capture: SaleCapture | None = None
         self._attempts: list[tuple[UUID, datetime, EconomicEventStatus]] = []
         self._phase_failures: list[tuple[datetime, str, str]] = []
         self._closes: list[MonthlyClose[object]] = []
@@ -957,6 +962,7 @@ class MinimalEconomySimulation:
         validate: Callable[[], str | None],
         *,
         remember_retry: bool = True,
+        on_failure: Callable[[int, str, Exception, JournalTransaction | None], None] | None = None,
     ) -> EconomicEventOutcome | None:
         if self._month_checkpoint:
             self._month_checkpoint(None)
@@ -966,6 +972,7 @@ class MinimalEconomySimulation:
                 transaction=transaction,
                 result={"event_type": event_type},
                 validate=validate,
+                _on_failure=on_failure,
             )
         except Exception as error:
             status = next(
@@ -1532,12 +1539,25 @@ class MinimalEconomySimulation:
         def prepare(old: EconomyState) -> EconomyState:
             return apply_sale(old, plan, self._active_month, event_id, transaction_id)
 
+        def capture_failure(version, phase, error, journal_before):
+            from urbansim.economy.sale_replay import SaleCapture, describe_failure, sale_context
+
+            journal_after = self.ledger.get_transaction(transaction_id)
+            if journal_after is not None and journal_after.status is TransactionStatus.POSTED:
+                return
+            # The observer holds the cell lock. Read the scoped projection without copying the whole state.
+            context = sale_context(
+                self.state_cell._value, self.ledger, plan=plan, journal=transaction, journal_before=journal_before,
+                event_id=event_id, fingerprint=fingerprint, state_version=version,
+                buyer_cash_account_id=person.cash_account_id, seed=self.config.seed,
+                configuration_fingerprint=self._configuration_fingerprint,
+            )
+            self.sale_failure_capture = SaleCapture(context, describe_failure(error, phase, journal_after))
+
         self._attempt(
             event_id, "sale", self._active_month, fingerprint, prepare, transaction,
-            lambda: (
-                "buyer has insufficient cash for sale"
-                if self.ledger.balance_paise(person.cash_account_id) < plan.amount_paise else None
-            ),
+            lambda: sale_cash_rejection(self.ledger.balance_paise(person.cash_account_id), plan.amount_paise),
+            on_failure=capture_failure if self.sale_failure_capture is None else None,
         )
 
     def _assert_invariants(self, state: EconomyState) -> None:

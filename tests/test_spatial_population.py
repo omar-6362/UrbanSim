@@ -1,16 +1,96 @@
+from collections import Counter
 from dataclasses import FrozenInstanceError, replace
+from datetime import UTC, datetime
 import json
 
 import pytest
 
-from urbansim.economy.model import EconomyConfig
-from urbansim.economy.simulation import MinimalEconomySimulation
+from urbansim.economy import simulation as economy
+from urbansim.economy.model import EconomyConfig, EmploymentStatus
+from urbansim.economy.simulation import EconomyInvariantError, MinimalEconomySimulation
 from urbansim.geography.population import (
     AllocationConfig, Ward, accessible_vacancies, allocate_wards, eligible_firms_by_person, ward_distance_m,
     ward_population,
 )
 from urbansim.geography.spatial_data import load_south_study_area
 from urbansim.geography.population import ward_catalog
+from urbansim.simulation.event_transaction import EconomicEventStatus
+
+
+def test_compact_december_sale_preparation_failure_blocks_close_and_can_retry(monkeypatch):
+    december = datetime(2026, 12, 1, tzinfo=UTC)
+    wards = (Ward(1, 2, 0, 0), Ward(2, 1, 300, 400))
+    engine = MinimalEconomySimulation(
+        EconomyConfig(population=24, firm_count=4, months=1, start_month=december),
+        spatial_config=AllocationConfig(2026), spatial_wards=wards,
+    )
+    original_sale = economy.apply_sale
+    attempted = []
+
+    def fail_once(state, plan, month, event_id, transaction_id):
+        candidate = original_sale(state, plan, month, event_id, transaction_id)
+        if not attempted:
+            assert candidate.inventory_units != state.inventory_units
+            attempted.append((event_id, transaction_id))
+            raise MemoryError
+        return candidate
+
+    monkeypatch.setattr(economy, "apply_sale", fail_once)
+    with pytest.raises(EconomyInvariantError, match="monthly close blocked by 1 failed event"):
+        engine.run_month()
+    event_id, transaction_id = attempted[0]
+    assert engine.closed_month(december) is engine.published_ward_summary(december) is None
+    assert engine.retryable_event_ids == (event_id,)
+    outcome = next(item for item in engine.event_transactions.outcomes if item.event_id == event_id)
+    assert outcome.status is EconomicEventStatus.FAILED_BEFORE_COMMIT
+    assert outcome.reason == engine.event_failures[0].reason == "MemoryError"
+    assert engine.ledger.get_transaction(transaction_id) is None
+    engine.ledger.assert_invariants()
+    assert all(event.event_id != event_id for event in engine.state.events)
+
+    def check_physical_movements():
+        inventory = Counter()
+        fulfilled = Counter()
+        for event in engine.state.events:
+            if event.event_type == "production":
+                firm = engine.state.firms[event.entity_ids[0]]
+                inventory[(firm.firm_id, firm.product_id)] += event.quantity_units
+            elif event.event_type == "sale":
+                individual, firm, product = event.entity_ids
+                inventory[(firm, product)] -= event.quantity_units
+                fulfilled[individual] += event.quantity_units
+                journal = engine.ledger.get_transaction(event.transaction_id)
+                assert journal.debits_paise == journal.credits_paise == 2 * event.amount_paise
+        assert all(inventory[key] == units for key, units in engine.state.inventory_units.items())
+        assert all(fulfilled[key] == record.fulfilled_units for key, record in engine.state.demand.items())
+
+    check_physical_movements()
+    assert [outcome.status for outcome in engine.retry_failed_events()] == [EconomicEventStatus.COMMITTED]
+    close, metrics = engine.run_month()
+    check_physical_movements()
+    assert close.month == december and metrics.ledger_reconciled and metrics.inventory_reconciled
+    assert (metrics.failed_events, metrics.rejected_events) == (1, 0)
+    assert sum(j.transaction_id == transaction_id for j in engine.ledger.posted_transactions) == 1
+    summary = engine.published_ward_summary(december)
+    people = dict(summary.membership.individuals)
+    homes = {ref.entity_id: ref.ward_id for ref in engine._spatial_allocation.households}
+    firms = {ref.entity_id: ref.ward_id for ref in engine._spatial_allocation.firms}
+    assert homes == dict(summary.membership.households)
+    assert firms == dict(summary.membership.firms)
+    state = engine.state
+    assert people == {link.individual_id: homes[link.household_id] for link in state.active_memberships(december)}
+    for ward in summary.wards:
+        wid = ward.ward_id
+        assert (ward.individuals, ward.households, ward.firms) == tuple(
+            sum(value == wid for value in lookup.values()) for lookup in (people, homes, firms)
+        )
+        assert ward.employed_residents == sum(
+            people[person] == wid and record.status is EmploymentStatus.EMPLOYED
+            for person, record in state.individuals.items()
+        )
+        assert ward.workplace_jobs == sum(firms[job.firm_id] == wid for job in state.active_employments())
+        assert ward.open_positions == sum(firms[item.firm_id] == wid for item in state.vacancies.values()
+                                          if item.is_open)
 
 
 def test_m4_catalog_and_synthetic_population_reconcile_after_month():

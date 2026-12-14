@@ -66,6 +66,7 @@ class MainWindow(QMainWindow):
         self._selected_feature: dict | None = None
         self._selected_ward_summary = None
         self._simulation_history: list[MonthlySnapshot] = []
+        self._sale_failure_capture = None
         self._simulation_config = None
         self._government_config = None
         self._modules = RunModules()
@@ -105,6 +106,8 @@ class MainWindow(QMainWindow):
         self.export_experiment_action = file_menu.addAction("Export experiment comparison…", self._export_experiment)
         file_menu.addAction("Export accepted configuration…", self._export_effective_configuration)
         file_menu.addAction("Export current inspection…", self._export_inspection)
+        self.export_sale_failure_action = file_menu.addAction("Export sale failure…", self._export_sale_failure)
+        self.export_sale_failure_action.setEnabled(False)
         for action in (self.export_history_action, self.export_month_action, self.export_experiment_action):
             action.setEnabled(False)
         file_menu.addSeparator()
@@ -555,6 +558,7 @@ class MainWindow(QMainWindow):
         self._simulation_worker.completed.connect(self._simulation_completed)
         self._simulation_worker.failed.connect(self._simulation_failed)
         self._simulation_worker.failure_details.connect(self.dashboard.set_failure_details)
+        self._simulation_worker.sale_failure_captured.connect(self._retain_sale_failure)
         self._simulation_worker.detail_ready.connect(self.dashboard.show_entity_detail)
         self.dashboard.detail_requested.connect(self._request_entity_detail)
         self.dashboard.ward_requested.connect(self._locate_entity_ward)
@@ -847,6 +851,20 @@ class MainWindow(QMainWindow):
             return
         self._export_record("urbansim-inspection.json", data["inspection_scope"], data)
 
+    def _retain_sale_failure(self, capture) -> None:
+        if not self._shutting_down:
+            self._sale_failure_capture = capture
+            self.export_sale_failure_action.setEnabled(True)
+
+    def _export_sale_failure(self) -> None:
+        from urbansim.economy.sale_replay import capture_json
+
+        capture = self._sale_failure_capture
+        if capture is not None:
+            destination = self._export_destination("urbansim-sale-failure.json")
+            if destination is not None:
+                self._save_export(destination, partial(capture_json, capture))
+
     def _poll_export(self) -> None:
         if self._pending_export is None:
             return
@@ -874,6 +892,8 @@ class MainWindow(QMainWindow):
         self.dashboard.finance_panel.set_status(state)
         if state == "initializing":
             self.dashboard.finance_panel.set_run(None)
+            self._sale_failure_capture = None
+            self.export_sale_failure_action.setEnabled(False)
         labels = {
             "uninitialized": "Not initialized",
             "initializing": "Initializing…",

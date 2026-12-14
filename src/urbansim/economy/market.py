@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
-from urbansim.economy.model import DemandRecord, DomainEventRecord, EconomyState
+from urbansim.economy.model import DemandRecord, DomainEventRecord, EconomyState, SyntheticProvenance
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +16,25 @@ class SalePlan:
     product_id: UUID
     quantity_units: int
     amount_paise: int
+
+
+@dataclass(frozen=True, slots=True)
+class SaleFirmReference:
+    provenance: SyntheticProvenance
+
+
+@dataclass(slots=True)
+class SalePreparationState:
+    """The portion of the economy that sale preparation reads and updates."""
+
+    inventory_units: dict[tuple[UUID, UUID], int]
+    demand: dict[UUID, DemandRecord]
+    events: list[DomainEventRecord]
+    firms: dict[UUID, SaleFirmReference]
+
+
+def sale_cash_rejection(cash_paise: int, amount_paise: int) -> str | None:
+    return "buyer has insufficient cash for sale" if cash_paise < amount_paise else None
 
 
 def form_demand(state: EconomyState, month: datetime, cash_balances: dict[UUID, int]) -> dict[UUID, DemandRecord]:
@@ -94,7 +113,9 @@ def plan_sales(state: EconomyState) -> tuple[SalePlan, ...]:
     return tuple(plans)
 
 
-def apply_sale(state: EconomyState, plan: SalePlan, month: datetime, event_id: UUID, transaction_id: UUID) -> EconomyState:
+def apply_sale[State: (EconomyState, SalePreparationState)](
+    state: State, plan: SalePlan, month: datetime, event_id: UUID, transaction_id: UUID,
+) -> State:
     key = (plan.firm_id, plan.product_id)
     available = state.inventory_units.get(key, 0)
     if plan.quantity_units <= 0 or available < plan.quantity_units:

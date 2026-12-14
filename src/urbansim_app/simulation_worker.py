@@ -112,6 +112,7 @@ class SimulationWorker(QObject):
     completed = Signal()
     failed = Signal(str)
     failure_details = Signal(str)
+    sale_failure_captured = Signal(object)
     detail_requested = Signal(object)
     detail_ready = Signal(object, str)
     initialize_requested = Signal(object, object)
@@ -472,6 +473,9 @@ class SimulationWorker(QObject):
                 )
             if any(item.retry_eligible for item in diagnostics):
                 lines.append("Desktop retry is unavailable. Preserve published results and reset to rerun.")
+            if self._simulation.sale_failure_capture is not None:
+                self.sale_failure_captured.emit(self._simulation.sale_failure_capture)
+                lines.append("Export the captured sale from File → Export sale failure.")
             self.failure_details.emit("\n".join(lines))
             self.failed.emit(message)
             self.status_changed.emit(self._status, count, total)

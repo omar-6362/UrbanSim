@@ -11,6 +11,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from enum import Enum
+from logging import getLogger
 from threading import RLock
 from typing import Callable, Generic, TypeVar
 from uuid import UUID
@@ -20,6 +21,7 @@ from urbansim.finance.ledger import JournalTransaction, Ledger, TransactionStatu
 State = TypeVar("State")
 _PREPARED_TOKEN = object()
 _OUTCOME_RESERVED = object()
+_LOG = getLogger(__name__)
 
 
 class EconomicEventError(ValueError):
@@ -191,6 +193,7 @@ class EconomicEventTransaction(Generic[State]):
         prepared: PreparedEconomicEvent[State],
         *,
         validate: Callable[[], str | None],
+        _mark_phase: Callable[[str], None] | None = None,
     ) -> EconomicEventOutcome:
         if not isinstance(prepared, PreparedEconomicEvent):
             raise TypeError("prepared must be a PreparedEconomicEvent")
@@ -233,6 +236,8 @@ class EconomicEventTransaction(Generic[State]):
                     raise EconomicEventError("prepared candidate is stale; prepare again")
 
                 try:
+                    if _mark_phase is not None:
+                        _mark_phase("validation")
                     reason = validate()
                     if reason:
                         outcome = EconomicEventOutcome(
@@ -243,7 +248,7 @@ class EconomicEventTransaction(Generic[State]):
                         return outcome
 
                     if prepared.transaction is not None:
-                        self._post_transaction(prepared.transaction)
+                        self._post_transaction(prepared.transaction, _mark_phase)
 
                     # No callback, copy, validation, or version check follows
                     # Ledger.post: this is the non-failing commit sequence.
@@ -263,7 +268,7 @@ class EconomicEventTransaction(Generic[State]):
                         prepared.payload_fingerprint,
                         status,
                         prepared.transaction.transaction_id if posted and prepared.transaction else None,
-                        reason=str(exc),
+                        reason=str(exc) or type(exc).__name__,
                     )
                     self._outcomes[prepared.event_id] = outcome
                     raise
@@ -277,12 +282,14 @@ class EconomicEventTransaction(Generic[State]):
         transaction: JournalTransaction | None = None,
         result: object = None,
         validate: Callable[[], str | None],
+        _on_failure: Callable[[int, str, Exception, JournalTransaction | None], None] | None = None,
     ) -> EconomicEventOutcome:
         """Prepare and commit under one uninterrupted StateCell lock.
 
         This is the preferred API when the entire preparation-to-commit
         critical section must be serialized. The preparation callback runs
         while the cell lock is held and must be pure and bounded.
+        The internal failure observer runs under the same locks.
         """
         _validate_event_metadata(event_id, payload_fingerprint, prepare_state, transaction)
         if not callable(validate):
@@ -297,32 +304,66 @@ class EconomicEventTransaction(Generic[State]):
                 if prior.status is EconomicEventStatus.RECOVERY_REQUIRED:
                     raise EconomicEventError("event requires manual recovery")
             with self._state._lock:
+                journal_before = (
+                    self._ledger.get_transaction(transaction.transaction_id)
+                    if _on_failure is not None and transaction is not None else None
+                )
+                phase = "input_copy"
+
+                observe_failure = mark_phase = None
+                if _on_failure is not None:
+                    def observe_failure(error: Exception) -> None:
+                        try:
+                            _on_failure(self._state._version, phase, error, journal_before)
+                        except Exception:
+                            _LOG.exception("Could not capture event failure %s", event_id)
+
+                    def mark_phase(value: str) -> None:
+                        nonlocal phase
+                        phase = value
+
                 try:
-                    candidate = deepcopy(prepare_state(deepcopy(self._state._value)))
+                    source = deepcopy(self._state._value)
+                    phase = "preparation"
+                    try:
+                        candidate = prepare_state(source)
+                    finally:
+                        del source
+                    phase = "candidate_copy"
+                    candidate = deepcopy(candidate)
                 except Exception as exc:
                     failed = EconomicEventOutcome(
                         event_id, payload_fingerprint,
                         EconomicEventStatus.FAILED_BEFORE_COMMIT, None,
-                        reason=str(exc),
+                        reason=str(exc) or type(exc).__name__,
                     )
                     self._outcomes[event_id] = failed
+                    if observe_failure is not None:
+                        observe_failure(exc)
                     raise
-                prepared = PreparedEconomicEvent(
-                    event_id,
-                    payload_fingerprint,
-                    candidate,
-                    transaction,
-                    result,
-                    _token=_PREPARED_TOKEN,
-                    _cell_token=self._state._identity,
-                    _state_version=self._state._version,
-                )
-                # RLocks are intentional here: execute() centralizes outcome,
-                # validation, posting and commit logic without releasing the
-                # manager or cell locks acquired above.
-                return self.execute(prepared, validate=validate)
 
-    def _post_transaction(self, transaction: JournalTransaction) -> None:
+                phase = "pre_commit"
+                try:
+                    prepared = PreparedEconomicEvent(
+                        event_id,
+                        payload_fingerprint,
+                        candidate,
+                        transaction,
+                        result,
+                        _token=_PREPARED_TOKEN,
+                        _cell_token=self._state._identity,
+                        _state_version=self._state._version,
+                    )
+                    # Keep both locks across validation, posting and the state swap.
+                    return self.execute(prepared, validate=validate, _mark_phase=mark_phase)
+                except Exception as exc:
+                    if observe_failure is not None:
+                        observe_failure(exc)
+                    raise
+
+    def _post_transaction(self, transaction: JournalTransaction, mark_phase: Callable[[str], None] | None) -> None:
+        if mark_phase is not None:
+            mark_phase("journal_check_or_stage")
         existing = self._ledger.get_transaction(transaction.transaction_id)
         if existing is None:
             self._ledger.stage(transaction)
@@ -330,6 +371,8 @@ class EconomicEventTransaction(Generic[State]):
             raise EconomicEventError("Ledger transaction ID already has a different payload")
         elif existing.status is TransactionStatus.POSTED:
             raise EconomicEventError("Ledger transaction is already posted outside this event")
+        if mark_phase is not None:
+            mark_phase("ledger_post")
         self._ledger.post(transaction.transaction_id)
 
     def _is_posted(self, transaction: JournalTransaction | None) -> bool:

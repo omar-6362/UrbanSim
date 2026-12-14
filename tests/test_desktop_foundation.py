@@ -458,7 +458,7 @@ def test_maplibre_loads_offline_layers_and_supports_theme_camera_and_lazy_buildi
     assert page_destroyed == [True]
 
 
-def _publish_two_spatial_closes(window):
+def _publish_spatial_closes(window, count=2, *, complete=False):
     def wait_for(predicate):
         loop = QEventLoop()
         poll = QTimer(interval=20)
@@ -476,19 +476,20 @@ def _publish_two_spatial_closes(window):
     panel.population.setValue(24)
     panel.firm_count.setValue(8)
     panel.positions.setValue(3)
-    panel.months.setValue(3)
+    panel.months.setValue(count if complete else count + 1)
     panel.scenarios.spatial.setChecked(True)
     panel.initialize_button.click()
     assert window._simulation_status == "initializing", panel.configuration_summary.text()
     wait_for(lambda: window.simulation_status.text() in {"Ready", "Failed"})
     assert window.simulation_status.text() == "Ready", window.simulation_status.toolTip()
-    for month in (1, 2):
+    for month in range(1, count + 1):
         window.step_button.click()
-        wait_for(lambda: window.progress.value() == month and window.simulation_status.text() == "Paused")
+        status = "Completed" if complete and month == count else "Paused"
+        wait_for(lambda: window.progress.value() == month and window.simulation_status.text() == status)
 
 
 def test_ward_inspector_and_filtered_tables_follow_history_after_cancellation(window, monkeypatch, tmp_path):
-    _publish_two_spatial_closes(window)
+    _publish_spatial_closes(window)
     first, second = window._simulation_history
     ward = max(first.ward_summary.wards, key=lambda row: row.individuals)
     window._show_feature_details({"layer": "wards", "ward_id": ward.ward_id,
@@ -565,7 +566,7 @@ def test_maplibre_renders_each_published_overlay_and_historical_close(window):
         """)
 
     assert "No published" in show_overlay("individuals")
-    _publish_two_spatial_closes(window)
+    _publish_spatial_closes(window)
     _wait_until(lambda: _run_javascript(window, "window.UrbanSimMap.metrics().spatialMonth") == "Feb 2026")
     summary = window._simulation_history[1].ward_summary
     for metric, unit in (
@@ -609,6 +610,38 @@ def test_maplibre_renders_each_published_overlay_and_historical_close(window):
     assert window.workspace_stack.currentWidget() is window.map_widget
     _wait_until(lambda: (window._selected_feature or {}).get("ward_id") == ward_id, timeout=10)
     assert _run_javascript(window, "window.UrbanSimMap.metrics().selectedFeature.featureId") == f"ward:{ward_id}"
+    assert window.map_widget.request_interceptor.blocked_requests == []
+
+
+def test_maplibre_renders_and_filters_all_twelve_compact_closes(window):
+    if QApplication.platformName().lower() == "offscreen":
+        pytest.skip("MapLibre WebGL rendering needs a native Qt graphical platform")
+    _wait_for_map(window)
+    _publish_spatial_closes(window, 12, complete=True)
+    assert len(window._simulation_history) == 12
+    assert _run_javascript(window, """(() => {
+        const select = document.getElementById('ward-overlay');
+        select.value = 'individuals';
+        select.dispatchEvent(new Event('change'));
+        return true;
+    })()""")
+    for index, snapshot in enumerate(window._simulation_history):
+        assert snapshot.ledger_reconciled and snapshot.inventory_reconciled
+        assert not (snapshot.failed_events or snapshot.rejected_events)
+        window.dashboard.month_selector.setCurrentIndex(index)
+        month = snapshot.month.strftime("%b %Y")
+        ward = next(row for row in snapshot.ward_summary.wards if row.individuals)
+        window.dashboard.entity_ward.setCurrentIndex(window.dashboard.entity_ward.findData(ward.ward_id))
+        assert window.dashboard.people_table.model().rowCount() == ward.individuals
+        assert window.dashboard.household_table.model().rowCount() == ward.households
+        assert window.dashboard.firm_table.model().rowCount() == ward.firms
+        _wait_until(lambda: _run_javascript(window, f"""
+            (() => {{ const m = window.UrbanSimMap.metrics();
+                return m.spatialMonth === {json.dumps(month)} && m.loaded &&
+                    m.wardFill[0] === 'match' &&
+                    document.getElementById('ward-legend').textContent.includes({json.dumps(month)});
+            }})()
+        """) is True, timeout=12)
     assert window.map_widget.request_interceptor.blocked_requests == []
 
 
