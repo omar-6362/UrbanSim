@@ -116,7 +116,26 @@ class FreezeAdapterRegistry:
 
 
 _IMMUTABLE_TYPES = (type(None), bool, int, float, complex, str, bytes, range)
+# Type identity cannot be overridden by a custom metaclass.
+_IMMUTABLE_TYPE_IDS = frozenset(map(id, _IMMUTABLE_TYPES))
 DEFAULT_FREEZE_REGISTRY = FreezeAdapterRegistry()
+
+
+def _is_immutable_tuple_value(value: object) -> bool:
+    return id(type(value)) in _IMMUTABLE_TYPE_IDS or (
+        type(value) is tuple and all(map(_is_immutable_tuple_value, value))
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ValidatedSnapshotTuple:
+    """Cache a plain tuple after checking all descendants exactly once."""
+
+    value: tuple[object, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.value) is not tuple or not _is_immutable_tuple_value(self.value):
+            raise SnapshotFreezeError("validated snapshot tuples require exact immutable values")
 
 
 def register_freeze_adapter(registry: FreezeAdapterRegistry, value_type: type[object], adapter: Callable[[object], object]) -> FreezeAdapterRegistry:
@@ -141,11 +160,15 @@ def _freeze(value: object, registry: FreezeAdapterRegistry = DEFAULT_FREEZE_REGI
     if isinstance(value, list):
         return tuple(_freeze(item, registry) for item in value)
     if isinstance(value, tuple):
+        if type(value) is tuple and all(id(type(item)) in _IMMUTABLE_TYPE_IDS for item in value):
+            return value
         return tuple(_freeze(item, registry) for item in value)
     if isinstance(value, set):
         return frozenset(_freeze(item, registry) for item in value)
     if isinstance(value, frozenset):
         return frozenset(_freeze(item, registry) for item in value)
+    if type(value) is _ValidatedSnapshotTuple:
+        return value.value
     adapter = registry.get(type(value))
     if adapter is not None:
         frozen = adapter(value)

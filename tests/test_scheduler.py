@@ -6,6 +6,8 @@ from uuid import UUID
 
 import pytest
 
+from urbansim.simulation.scheduler import _ValidatedSnapshotTuple
+
 from urbansim.simulation import (
     EventQueue,
     EventStatus,
@@ -183,10 +185,38 @@ def test_snapshot_freezes_nested_standard_containers():
     assert isinstance(snapshot.state, type(MappingProxyType({})))
     assert isinstance(frozen["items"], tuple)
     assert isinstance(frozen["items"][1], frozenset)
+    assert frozen["items"][2] == (2, (3,))
     with pytest.raises(TypeError):
         frozen["new"] = 1
     with pytest.raises(AttributeError):
         frozen["items"].append(4)
+
+
+def test_snapshot_can_reuse_flat_immutable_tuple():
+    row = ("firm", 42, None, False, 1.5)
+    scheduler = Scheduler({"row": row}, START, 1)
+    snapshot = scheduler.snapshot(SimulationStage.DECISIONS)
+    assert snapshot.state["row"] is row
+
+
+def test_snapshot_does_not_use_custom_metaclass_equality_to_reuse_tuple():
+    class ClaimsToBeComparableToInt(type):
+        def __eq__(cls, other):
+            return other is int
+
+        __hash__ = type.__hash__
+
+    class Mutable(metaclass=ClaimsToBeComparableToInt):
+        pass
+
+    scheduler = Scheduler({"row": (Mutable(),)}, START, 1)
+    with pytest.raises(SnapshotFreezeError, match="unsupported snapshot value"):
+        scheduler.snapshot(SimulationStage.DECISIONS)
+
+
+def test_validated_snapshot_tuple_rejects_mutable_descendants():
+    with pytest.raises(SnapshotFreezeError, match="exact immutable values"):
+        _ValidatedSnapshotTuple(("event", ([],)))
 
 
 def test_snapshot_rejects_unknown_mutable_object():

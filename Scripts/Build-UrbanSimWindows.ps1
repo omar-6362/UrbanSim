@@ -1,7 +1,8 @@
 param(
     [string] $Python = '',
     [string] $BuildTools = '',
-    [switch] $IncludeLocalGis
+    [switch] $IncludeLocalGis,
+    [switch] $OneFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,9 @@ $demoFiles = @(
     "$m6\financial_availability_monthly.csv", "$m6\wage_tax_sensitivity_monthly.csv",
     'docs\M7.5_DESKTOP_GUIDE.md', 'docs\M4_GEOGRAPHY.md',
     'docs\M7.1_SETUP.md', 'docs\M7.4_SIMULATION_DASHBOARD.md',
-    'docs\REPRODUCIBILITY.md', 'data\distribution-v1.json'
+    'docs\REPRODUCIBILITY.md', 'data\distribution-v1.json',
+    'docs\V1_4_WINDOWS_RELEASE.md', 'docs\windows_licenses\GPL-3.0.txt',
+    'docs\windows_licenses\LGPL-3.0.txt', 'docs\windows_licenses\LGPL-2.1.txt'
 )
 if ($IncludeLocalGis) {
     $demoFiles += @(
@@ -39,9 +42,10 @@ foreach ($file in $demoFiles) {
 $output = Join-Path $root ('Temp\M7.5\windows-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $output | Out-Null
 $originalPythonPath = $env:PYTHONPATH
+$layout = if ($OneFile) { '--onefile' } else { '--onedir' }
 try {
     if ($BuildTools) { $env:PYTHONPATH = (Resolve-Path -LiteralPath $BuildTools).Path }
-    & $Python -m PyInstaller --noconfirm --onedir --windowed --noupx --name UrbanSim `
+    & $Python -m PyInstaller --noconfirm $layout --windowed --noupx --name UrbanSim `
         --paths (Join-Path $root 'src') --distpath (Join-Path $output 'dist') `
         --workpath (Join-Path $output 'work') --specpath $output `
         --additional-hooks-dir (Join-Path $PSScriptRoot 'pyinstaller') `
@@ -53,7 +57,7 @@ try {
     $env:PYTHONPATH = $originalPythonPath
 }
 
-$bundle = Join-Path $output 'dist\UrbanSim'
+$bundle = if ($OneFile) { Join-Path $output 'dist' } else { Join-Path $output 'dist\UrbanSim' }
 foreach ($file in $demoFiles) {
     $destination = Join-Path $bundle $file
     New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null

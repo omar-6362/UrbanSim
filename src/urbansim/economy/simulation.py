@@ -7,7 +7,8 @@ import json
 from fractions import Fraction
 from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from sys import intern
 from typing import TYPE_CHECKING, Callable
 from uuid import UUID
@@ -68,6 +69,7 @@ from urbansim.simulation.event_transaction import (
 from urbansim.simulation.scheduler import (
     DEFAULT_FREEZE_REGISTRY,
     FreezeAdapterRegistry,
+    _ValidatedSnapshotTuple,
     MonthlyClose,
     ReproducibilityMetadata,
     Scheduler,
@@ -121,7 +123,53 @@ class SimulationRun:
     shock_configs: tuple[ShockConfig, ...] = ()
 
 
-def _snapshot_projection(state: EconomyState) -> dict[str, object]:
+_EventSnapshotRow = tuple[str, str, str, tuple[str, ...], int, int, str | None]
+_ProjectedEventRow = _EventSnapshotRow | _ValidatedSnapshotTuple
+
+
+def _event_snapshot_row(item: DomainEventRecord) -> _EventSnapshotRow:
+    return (intern(str(item.event_id)), item.event_type, intern(item.month.isoformat()),
+            tuple(intern(str(identifier)) for identifier in item.entity_ids),
+            item.quantity_units, item.amount_paise,
+            intern(str(item.transaction_id)) if item.transaction_id else None)
+
+
+class _EventSnapshotRows:
+    """Reuse conversions from the previous projection of this simulation."""
+
+    def __init__(self) -> None:
+        self._previous: dict[int, tuple[DomainEventRecord, _ValidatedSnapshotTuple]] = {}
+
+    def __call__(self, events: list[DomainEventRecord]) -> tuple[_ProjectedEventRow, ...]:
+        current: dict[int, tuple[DomainEventRecord, _ValidatedSnapshotTuple]] = {}
+        rows: list[_ProjectedEventRow] = []
+        for item in events:
+            key = id(item)
+            entry = self._previous.get(key)
+            if entry is None or entry[0] is not item:
+                row: _ProjectedEventRow = _event_snapshot_row(item)
+                # Exact immutable fields exclude subclasses and dynamic time zones.
+                if (type(item) is DomainEventRecord and type(item.event_id) is UUID
+                        and type(item.event_type) is str and type(item.month) is datetime
+                        and item.month.tzinfo is timezone.utc and type(item.entity_ids) is tuple
+                        and all(type(identifier) is UUID for identifier in item.entity_ids)
+                        and type(item.quantity_units) is int and type(item.amount_paise) is int
+                        and (item.transaction_id is None or type(item.transaction_id) is UUID)):
+                    row = _ValidatedSnapshotTuple(row)
+                    current[key] = (item, row)
+            else:
+                row = entry[1]
+                current[key] = entry
+            rows.append(row)
+        # Sort all present rows, preserving duplicates, ties and the existing schema.
+        result = tuple(sorted(rows, key=lambda row: row.value if isinstance(row, _ValidatedSnapshotTuple) else row))
+        self._previous = current
+        return result
+
+
+def _snapshot_projection(
+    state: EconomyState, *, event_rows: _EventSnapshotRows | None = None,
+) -> dict[str, object]:
     """Produce a primitive-only projection for scheduler's recursive freezer."""
     # Retained stages repeatedly contain the same immutable identifiers and dates.
     def id_text(identifier: UUID) -> str:
@@ -226,13 +274,8 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
                    for share in item.member_shares))
             for key, item in state.expense_arrangements.items()
         )),
-        "economic_events": tuple(sorted(
-            (id_text(item.event_id), item.event_type, date_text(item.month),
-             tuple(id_text(identifier) for identifier in item.entity_ids),
-             item.quantity_units, item.amount_paise,
-             id_text(item.transaction_id) if item.transaction_id else None)
-            for item in state.events
-        )),
+        "economic_events": (event_rows(state.events) if event_rows is not None else
+                            tuple(sorted(_event_snapshot_row(item) for item in state.events))),
         "external_trade_records": tuple(sorted(
             (id_text(item.event_id), date_text(item.month), item.direction.value,
              id_text(item.product_id), item.domestic_unit_price_paise, item.quantity_units,
@@ -346,7 +389,8 @@ def _snapshot_projection(state: EconomyState) -> dict[str, object]:
 
 
 def _snapshot_registry() -> FreezeAdapterRegistry:
-    return DEFAULT_FREEZE_REGISTRY.with_adapter(EconomyState, _snapshot_projection)
+    adapter = partial(_snapshot_projection, event_rows=_EventSnapshotRows())
+    return DEFAULT_FREEZE_REGISTRY.with_adapter(EconomyState, adapter)
 
 
 class MinimalEconomySimulation:
